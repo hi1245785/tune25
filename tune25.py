@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -774,10 +774,13 @@ class Bar:
         mid = self.height // 2
         x = self.PAD + self.frac * max(0, w - 2 * self.PAD)
         c.delete("all")
-        c.create_rectangle(self.PAD, mid - 2, max(self.PAD, w - self.PAD), mid + 2,
-                           fill=FIELD, width=0)
-        c.create_rectangle(self.PAD, mid - 2, x, mid + 2, fill=ACCENT, width=0)
-        c.create_oval(x - 5, mid - 5, x + 5, mid + 5, fill=FG, width=0)
+        c.create_line(self.PAD, mid, max(self.PAD, w - self.PAD), mid,
+                      fill=FIELD, width=8, capstyle="round")
+        if x > self.PAD:
+            c.create_line(self.PAD, mid, x, mid, fill=ACCENT, width=8, capstyle="round")
+        c.create_oval(x - 8, mid - 8, x + 8, mid + 8,
+                      fill=FG, outline=ACCENT, width=2)
+        c.create_oval(x - 3, mid - 3, x + 3, mid + 3, fill=ACCENT, width=0)
 
 
 class IconButton:
@@ -1122,7 +1125,7 @@ class App:
             return False
 
     def _render_wallpaper_image(self):
-        canvas = getattr(self, "wallpaper_banner", None)
+        canvas = getattr(self, "wallpaper_background", None) or getattr(self, "wallpaper_banner", None)
         if canvas is None or self._wallpaper_source is None:
             return
         try:
@@ -1679,7 +1682,9 @@ class App:
                      borderwidth=0, arrowcolor=MUTED)
 
         self.tree = ttk.Treeview(main, columns=("n", "title", "artist", "time", "heart"),
-                                 show="headings", selectmode="extended")
+                                 show="tree headings", selectmode="extended")
+        self.tree.heading("#0", text="ALBUM", anchor="w")
+        self.tree.column("#0", width=px(58), minwidth=px(58), stretch=False, anchor="center")
         for col, text, width, anchor, stretch in (
             ("n", "#", 44, "e", False),
             ("title", "Title", 340, "w", True),
@@ -1766,6 +1771,13 @@ class App:
                                     bg=PANEL, fg=FG, font=self.f_bold,
                                     wraplength=245, justify="left", anchor="w")
         self.lyrics_next.pack(anchor="w", fill="x", pady=(2, 0))
+        self.lyrics_next_art = tk.Canvas(next_card, width=68, height=68, bg=FIELD,
+                                         highlightthickness=0, bd=0)
+        self.lyrics_next_art.pack(side="left", pady=(8, 0))
+        self.lyrics_next_mic = tk.Label(next_card, text="🎤︎︎", bg=PANEL, fg=ACCENT,
+                                        font=("Segoe UI Emoji", 18), cursor="hand2")
+        self.lyrics_next_mic.pack(side="right", anchor="se", padx=(8, 0), pady=(8, 0))
+        self.lyrics_next_mic.bind("<Button-1>", lambda e: self.open_lyrics(show_up_next=True))
         lyric_body = tk.Frame(self.lyrics_panel, bg=PANEL,
                               highlightthickness=1, highlightbackground="#263541")
         lyric_body.grid(row=5, column=0, sticky="nsew", padx=12, pady=(0, 12))
@@ -1854,9 +1866,10 @@ class App:
         tk.Label(right, text="Volume", bg=BAR, fg=MUTED, font=self.f_small
                  ).pack(side="left")
         self.vol = tk.Scale(right, from_=0, to=100, resolution=1, orient="horizontal",
-                            showvalue=False, length=px(145), width=px(10), sliderlength=px(16),
+                            showvalue=False, length=px(145), width=px(8), sliderlength=px(22),
                             bg=BAR, fg=FG, troughcolor=FIELD, activebackground=ACCENT,
-                            highlightthickness=0, bd=0, command=self._vol_scale)
+                            highlightthickness=0, bd=0, relief="flat", borderwidth=0,
+                            command=self._vol_scale)
         self.vol.pack(side="left", padx=(8, 4))
         self.vol_value = tk.Label(right, text="80%", bg=BAR, fg=FG, font=self.f_small, width=4)
         self.vol_value.pack(side="left")
@@ -1927,9 +1940,15 @@ class App:
             badges = self._song_badges(m)
             if badges:
                 title_text = "  ".join("[" + badge + "]" for badge in badges) + "  " + title_text
-            self.tree.insert("", "end", iid=str(i),
+            cover = self._cover_photo(p, self._px(38))
+            if cover is None:
+                cover = self._generated_cover(title_text, self._px(38))
+            self.tree.insert("", "end", iid=str(i), image=cover,
                              values=(i + 1, title_text, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
+            if not hasattr(self, "_library_cover_refs"):
+                self._library_cover_refs = {}
+            self._library_cover_refs[str(i)] = cover
         name = "Library" if self.view is None else self.view
         n = len(self.view_paths)
         self.title_var.set(shorten(name, 28))
@@ -2052,6 +2071,26 @@ class App:
                 canvas.create_text(size // 2, size // 2, text=title[:1].upper(),
                                    fill=FG, font=self.f_title)
 
+    def _generated_cover(self, title, size):
+        """Create a consistent fallback sleeve when a file has no embedded artwork."""
+        try:
+            from PIL import Image, ImageDraw, ImageFont, ImageTk
+            base = art_color(title or "tune25")
+            image = Image.new("RGB", (size, size), base)
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((2, 2, size - 3, size - 3), outline="#FFFFFF", width=max(1, size // 45))
+            letter = (title or "♫")[:1].upper()
+            try:
+                font = ImageFont.truetype("segoeui.ttf", max(12, size // 2))
+            except Exception:
+                font = ImageFont.load_default()
+            box = draw.textbbox((0, 0), letter, font=font)
+            draw.text(((size - (box[2] - box[0])) // 2, (size - (box[3] - box[1])) // 2),
+                      letter, fill="#FFFFFF", font=font)
+            return ImageTk.PhotoImage(image)
+        except Exception:
+            return None
+
     def _set_art(self, title, path=None):
         self._paint_cover(self.art, title, path, self.art_size)
 
@@ -2064,10 +2103,14 @@ class App:
         upcoming = self.core.up_next()
         if not upcoming:
             self.lyrics_next.configure(text="Queue finished")
+            self.lyrics_next_art.delete("all")
+            self.lyrics_next_art.create_text(34, 34, text="♫", fill=MUTED,
+                                             font=("Segoe UI", 22, "bold"))
         else:
             info = self.core.info(upcoming)
             artist = info.get("artist") or "Unknown artist"
             self.lyrics_next.configure(text="%s\n%s" % (info.get("title", "Untitled"), artist))
+            self._paint_cover(self.lyrics_next_art, info.get("title", ""), upcoming, 68)
 
     def _selected_paths(self):
         out = []
@@ -2546,8 +2589,8 @@ class App:
         self.lyrics_sash.grid_remove()
         self._lyrics_job = None
 
-    def open_lyrics(self):
-        """Show lyrics in the built-in right-side panel for the current/selected song."""
+    def open_lyrics(self, show_up_next=False):
+        """Show lyrics in the right panel, optionally keeping the up-next card visible."""
         path = self.core.current() if self.loaded else None
         if not path:
             selected = self._selected_paths()
@@ -2569,7 +2612,21 @@ class App:
         self.lyrics_song.configure(text=title or os.path.basename(path))
         self.lyrics_artist.configure(text=artist or "Unknown artist")
         self._set_lyrics_cover(path, title)
+        if show_up_next:
+            self.lyrics_cover.grid()
+            self.lyrics_song.grid()
+            self.lyrics_artist.grid()
+            self.lyrics_text.grid()
+        else:
+            self.lyrics_cover.grid_remove()
+            self.lyrics_song.grid_remove()
+            self.lyrics_artist.grid_remove()
+            self.lyrics_text.grid()
         self._refresh_queue_preview()
+        self.lyrics_cover.grid()
+        self.lyrics_song.grid()
+        self.lyrics_artist.grid()
+        self.lyrics_text.grid()
         text = self.lyrics_text
         text.configure(state="normal")
         text.delete("1.0", "end")
