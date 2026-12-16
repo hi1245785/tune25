@@ -2252,10 +2252,17 @@ class App:
                             candidates.append(entry)
                     if not candidates:
                         raise DownloadError("This record has no downloadable MP3, OGG, WAV or FLAC file.")
-                    candidates.sort(key=lambda x: (
-                        x.get("source") != "original",
-                        os.path.splitext(str(x.get("name", "")))[1].lower() != ".mp3",
-                        int(x.get("size") or 0) > MAX_DOWNLOAD))
+                    def file_rank(entry):
+                        try:
+                            file_size = int(entry.get("size") or 0)
+                        except (TypeError, ValueError):
+                            file_size = 0
+                        return (
+                            entry.get("source") != "original",
+                            os.path.splitext(str(entry.get("name", "")))[1].lower() != ".mp3",
+                            file_size > MAX_DOWNLOAD,
+                        )
+                    candidates.sort(key=file_rank)
                     filename = str(candidates[0]["name"])
                     url = "https://archive.org/download/%s/%s" % (
                         urllib.parse.quote(identifier, safe=""),
@@ -2265,8 +2272,12 @@ class App:
                         if not win.winfo_exists():
                             return
                         self._add([path])
+                        if path in self.core.meta:
+                            self.core.meta[path]["licenseurl"] = licence
+                            self.core.meta[path]["source_url"] = "https://archive.org/details/" + identifier
+                            self.core.save()
                         self.status("Added Creative Commons music: %s" % os.path.basename(path), 7000)
-                        status_v.set("Added to your tune25 library. Attribution may be required by the licence.")
+                        status_v.set("Added to your tune25 library. Licence/source details are saved with this track; check attribution terms.")
                     self.root.after(0, completed)
                 except Exception as exc:
                     message = "Download failed: %s" % shorten(exc, 150)
