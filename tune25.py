@@ -1006,6 +1006,9 @@ class App:
         expected_version = getattr(self, "_latest_update_version", APP_VERSION)
         script_path = os.path.join(app_dir, "tune25.py")
         launcher_backup = os.path.join(app_dir, "run_tune25_previous.bat")
+        ps_script = os.path.join(tempfile.gettempdir(), "tune25_update.ps1")
+        # Keep PowerShell in its own file. Embedding nested quotes inside
+        # cmd.exe's -Command string corrupted the version check on Windows.
         helper_text = (
             "@echo off\r\n"
             "setlocal\r\n"
@@ -1014,15 +1017,46 @@ class App:
             f'set "SCRIPT={script_path}"\r\n'
             f'set "LAUNCHER={launcher}"\r\n'
             f'set "LAUNCHER_BACKUP={launcher_backup}"\r\n'
-            'set "NEW=%TEMP%\\tune25_new.py"\r\n'
-            'set "NEW_LAUNCHER=%TEMP%\\tune25_new.bat"\r\n'
-            'set "BACKUP=%APP_DIR%\\tune25_previous.py"\r\n'
+            f'set "PS_SCRIPT={ps_script}"\r\n'
+            f'set "TUNE25_RAW={raw}"\r\n'
+            f'set "TUNE25_LAUNCHER_RAW={launcher_raw}"\r\n'
+            f'set "TUNE25_EXPECTED_VERSION={expected_version}"\r\n'
+            'set "NEW=%TEMP%\\\\tune25_new.py"\r\n'
+            'set "NEW_LAUNCHER=%TEMP%\\\\tune25_new.bat"\r\n'
+            'set "BACKUP=%APP_DIR%\\\\tune25_previous.py"\r\n'
             ':waitloop\r\n'
             'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL\r\n'
             'if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto waitloop)\r\n'
-            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded app file is unexpectedly small\' }}; $downloadedText=[IO.File]::ReadAllText(\'%NEW%\'); $expectedMarker=\'APP_VERSION = \'+[char]34+\'{expected_version}\'+[char]34; if (-not $downloadedText.Contains($expectedMarker)) {{ throw \'Downloaded app version did not match {expected_version}\' }}; Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{launcher_raw}\' -OutFile \'%NEW_LAUNCHER%\'; if ((Get-Item \'%NEW_LAUNCHER%\').Length -lt 100) {{ throw \'Downloaded launcher is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Copy-Item -Force \'%LAUNCHER%\' \'%LAUNCHER_BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Move-Item -Force \'%NEW_LAUNCHER%\' \'%LAUNCHER%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%"\r\n'
+            'if errorlevel 1 pause\r\n'
             'del "%~f0"\r\n'
         )
+        ps_text = r"""
+$ErrorActionPreference = 'Stop'
+try {
+    $headers = @{ 'Cache-Control' = 'no-cache' }
+    Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_RAW -OutFile $env:NEW
+    if ((Get-Item $env:NEW).Length -lt 20000) { throw 'Downloaded app file is unexpectedly small' }
+    $downloadedText = [IO.File]::ReadAllText($env:NEW)
+    $versionPattern = '(?m)^APP_VERSION\\s*=\\s*["'']' + [regex]::Escape($env:TUNE25_EXPECTED_VERSION) + '["'']\\s*$'
+    if ($downloadedText -notmatch $versionPattern) { throw ('Downloaded app version did not match ' + $env:TUNE25_EXPECTED_VERSION) }
+
+    Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_LAUNCHER_RAW -OutFile $env:NEW_LAUNCHER
+    if ((Get-Item $env:NEW_LAUNCHER).Length -lt 100) { throw 'Downloaded launcher is unexpectedly small' }
+
+    Copy-Item -Force $env:SCRIPT $env:BACKUP
+    Copy-Item -Force $env:LAUNCHER ($env:LAUNCHER_BACKUP)
+    Move-Item -Force $env:NEW $env:SCRIPT
+    Move-Item -Force $env:NEW_LAUNCHER $env:LAUNCHER
+    Start-Process $env:LAUNCHER -WorkingDirectory $env:APP_DIR
+    exit 0
+}
+catch {
+    Write-Host ('tune25 update failed: ' + $_.Exception.Message)
+    exit 1
+}
+"""
+        ps_text = ps_text.replace('\\\\', '\\')
         try:
             with open(helper, "w", encoding="utf-8") as file:
                 file.write(helper_text)
