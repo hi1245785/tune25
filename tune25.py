@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.8"
+APP_VERSION = "1.2.9"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1065,6 +1065,11 @@ class App:
         ]
         canvases = [canvas for canvas in canvases if canvas is not None]
         path = self.core.settings.get("custom_wallpaper", "")
+        if sys.platform == "win32":
+            try:
+                self.root.wm_attributes("-transparentcolor", "")
+            except Exception:
+                pass
         self._wallpaper_error = ""
         self._wallpaper_source = None
         self._wallpaper_backend = None
