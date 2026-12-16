@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -1054,10 +1054,6 @@ class App:
                  ).pack(anchor="w", padx=20, pady=(18, 8))
         self._button(side, "Delete playlist", self.delete_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=(0, 8))
-        self._button(side, "Undo last deletion", self.undo_deletion, SIDE, anchor="w"
-                     ).pack(side="bottom", fill="x", padx=8, pady=1)
-        self._button(side, "Delete all songs", self.delete_all_songs, SIDE, anchor="w"
-                     ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "↻  Check for updates", self.check_for_updates, SIDE, anchor="w"
@@ -1096,6 +1092,14 @@ class App:
         tk.Label(head, text="Search", bg=PANEL, fg=MUTED, font=self.f_small
                  ).pack(side="right", padx=8)
         self.search_var.trace_add("write", self._on_search)
+
+        # Library actions sit above the song-list panel, beside the heading.
+        actions = tk.Frame(head, bg=PANEL)
+        actions.pack(side="bottom", anchor="w", pady=(10, 0))
+        self._button(actions, "Undo last deletion", self.undo_deletion, PANEL,
+                     anchor="center").pack(side="left", padx=(0, 8))
+        self._button(actions, "Delete all songs", self.delete_all_songs, PANEL,
+                     anchor="center").pack(side="left")
 
         st = ttk.Style(root)
         st.theme_use("clam")
