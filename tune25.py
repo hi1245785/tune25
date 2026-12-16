@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.8"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -2613,7 +2613,7 @@ class App:
             self.lyrics_artist.grid_remove()
             self.lyrics_next_card.grid_remove()
         self._refresh_queue_preview()
-        self.lyrics_text.grid()
+        # lyrics_text is already packed inside lyric_body; never switch it to grid().
         text = self.lyrics_text
         text.configure(state="normal")
         text.delete("1.0", "end")
