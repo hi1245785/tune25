@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -49,17 +49,17 @@ CT_EXT = {
 }
 
 # colours
-BG = "#090d12"
-PANEL = "#101720"
-SIDE = "#0b1119"
-BAR = "#0b121a"
-FIELD = "#1a2632"
-SEL = "#243746"
-HOVER = "#17232e"
-NAV_SEL = "#183d3a"
-FG = "#f3f7fa"
-MUTED = "#91a0ad"
-ACCENT = "#42dfc2"
+BG = "#070b14"
+PANEL = "#0d1422"
+SIDE = "#090f1c"
+BAR = "#080e19"
+FIELD = "#151f32"
+SEL = "#202e49"
+HOVER = "#17243a"
+NAV_SEL = "#182c49"
+FG = "#f1f5ff"
+MUTED = "#8998b5"
+ACCENT = "#72f2dc"
 
 
 # --------------------------------------------------------------------------
@@ -916,18 +916,19 @@ class App:
     def _load_appearance_settings(self):
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
         cfg = self.core.settings
-        theme = cfg.get("theme", "dark")
+        theme = cfg.get("theme", "cyber")
         palettes = {
+            "cyber": ("#070b14", "#0d1422", "#090f1c", "#080e19", "#151f32", "#202e49", "#17243a", "#182c49", "#f1f5ff", "#8998b5"),
+            "midnight": ("#080b18", "#11152a", "#0b1022", "#090d1d", "#1a2040", "#2a3158", "#1b2342", "#26305b", "#f4f2ff", "#9999bd"),
+            "aurora": ("#071311", "#0d1c1b", "#091614", "#081310", "#142b27", "#1d4039", "#17312d", "#1b4038", "#effff9", "#8caea4"),
             "dark": ("#090d12", "#101720", "#0b1119", "#0b121a", "#1a2632", "#243746", "#17232e", "#183d3a", "#f3f7fa", "#91a0ad"),
-            "light": ("#edf1f6", "#ffffff", "#e2e8f0", "#f7f9fc", "#e8edf4", "#d6e0eb", "#e9eef5", "#d8e9e7", "#17212b", "#647384"),
+            "light": ("#edf1f8", "#ffffff", "#e3e9f3", "#f7f9fd", "#e8edf6", "#d4deed", "#e8eef7", "#d9e5f5", "#172238", "#63728b"),
             "amoled": ("#000000", "#080808", "#030303", "#050505", "#171717", "#292929", "#111111", "#142d2a", "#f5f5f5", "#929292"),
         }
-        BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED = palettes.get(theme, palettes["dark"])
-        ACCENT = cfg.get("accent", "#42dfc2")
+        BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED = palettes.get(theme, palettes["cyber"])
+        ACCENT = cfg.get("accent", "#72f2dc")
         wallpaper = cfg.get("wallpaper", "default")
-        wallpaper_colors = {"default": None, "ocean": "#102331", "purple": "#21182f", "forest": "#12251e", "rose": "#2b1922", "slate": "#202833"}
-        if wallpaper_colors.get(wallpaper):
-            BG = wallpaper_colors[wallpaper]
+        wallpaper_colors = {"default": None, "ocean": "#0b1c2b", "purple": "#171126", "forest": "#0c211b", "rose": "#28131f", "slate": "#182235", "nebula": "#17132c", "ember": "#28170f"}
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -957,13 +958,13 @@ class App:
             if command: box.bind("<<ComboboxSelected>>", lambda e: command())
             return box
         cfg = self.core.settings
-        theme_v = tk.StringVar(value=cfg.get("theme", "dark"))
+        theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
         wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
         heading("APPEARANCE")
-        choice("Theme", theme_v, ["dark", "light", "amoled"])
-        choice("Wallpaper", wallpaper_v, ["default", "ocean", "purple", "forest", "rose", "slate"])
+        choice("Theme", theme_v, ["cyber", "midnight", "aurora", "dark", "light", "amoled"])
+        choice("Wallpaper", wallpaper_v, ["default", "ocean", "purple", "forest", "rose", "slate", "nebula", "ember"])
         choice("Font", font_v, ["Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma", "Trebuchet MS", "Consolas"])
         tk.Label(body, text="Font size", bg=PANEL, fg=FG, font=self.f_norm).pack(anchor="w", pady=(12, 0))
         size_row = tk.Frame(body, bg=PANEL); size_row.pack(fill="x")
@@ -1019,8 +1020,8 @@ class App:
             self.sc = 1.0
         px = self._px
         root.title(APP_NAME)
-        root.geometry("%dx%d" % (px(1180), px(760)))
-        root.minsize(px(900), px(600))
+        root.geometry("%dx%d" % (px(1240), px(790)))
+        root.minsize(px(940), px(620))
         root.configure(bg=BG)
 
         fam = self._font_family
