@@ -18,14 +18,18 @@ Shortcuts
   Enter         play selected track
 """
 import colorsys
+import hashlib
+import io
 import json
 import os
 import queue
 import random
+import shutil
 import subprocess
 import tempfile
 import re
 import sys
+import webbrowser
 import threading
 import time
 import urllib.error
@@ -33,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -182,6 +186,29 @@ def parse_lrc(value):
 # --------------------------------------------------------------------------
 class DownloadError(Exception):
     pass
+
+
+def embedded_cover_bytes(path):
+    """Read embedded album artwork from common Mutagen audio tag formats."""
+    try:
+        import mutagen
+        media = mutagen.File(path)
+        if media is None:
+            return None
+        pictures = getattr(media, "pictures", None)
+        if pictures:
+            return pictures[0].data
+        tags = getattr(media, "tags", None)
+        if tags:
+            for key in tags.keys():
+                frame = tags[key]
+                if hasattr(frame, "data") and isinstance(frame.data, (bytes, bytearray)):
+                    return bytes(frame.data)
+                if str(key).lower() == "covr" and frame:
+                    return bytes(frame[0])
+    except Exception:
+        pass
+    return None
 
 
 def check_link(url):
@@ -371,11 +398,13 @@ class Core:
         if isinstance(meta, dict):
             for k, v in meta.items():
                 if isinstance(k, str) and isinstance(v, dict):
-                    self.meta[k] = {
+                    entry = dict(v)
+                    entry.update({
                         "title": str(v.get("title", "")) or self._name(k),
                         "artist": str(v.get("artist", "")),
                         "length": _clamp(v.get("length", 0), 0, 10 ** 6, 0.0),
-                    }
+                    })
+                    self.meta[k] = entry
 
         pls = d.get("playlists", {})
         if isinstance(pls, dict):
@@ -574,6 +603,17 @@ class Core:
     def current(self):
         if 0 <= self.pos < len(self.order):
             return self.queue[self.order[self.pos]]
+        return None
+
+    def up_next(self):
+        """Return the next track in the active (including shuffled) play order."""
+        if not self.order or self.pos < 0:
+            return None
+        nxt = self.pos + 1
+        if nxt < len(self.order):
+            return self.queue[self.order[nxt]]
+        if self.repeat == "all" and self.order:
+            return self.queue[self.order[0]]
         return None
 
     def toggle_shuffle(self):
@@ -818,14 +858,18 @@ class App:
         self._dl_busy = False
 
         self.root = tk.Tk()
+        self._album_photo_cache = {}
+        self._wallpaper_photo = None
+        self._wallpaper_source = None
+        self._wallpaper_label = None
+        self._wallpaper_resize_job = None
         self._load_appearance_settings()
         self._build()
         self._previous_palette = {key: globals()[key] for key in
                                   ("BG", "PANEL", "SIDE", "BAR", "FIELD", "SEL",
                                    "HOVER", "NAV_SEL", "FG", "MUTED", "ACCENT")}
-        self._wallpaper_photo = None
-        self._wallpaper_label = None
         self._apply_wallpaper_image()
+        self.root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         self.audio.set_volume(self.core.volume)
         self.vol.set(round(self.core.volume * 100))
         self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
@@ -836,14 +880,57 @@ class App:
         if not self.core.library:
             self.status("Welcome! Click “Add folder” to load your music.", 20000)
 
+    def _show_update_options(self, latest_version=None, available=False, error=None):
+        win = self.tk.Toplevel(self.root)
+        win.title("tune25 updates")
+        win.configure(bg=PANEL)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+        win.geometry("470x245")
+        tk = self.tk
+        tk.Label(win, text="◈  UPDATE CENTER", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24, pady=(22, 8))
+        if error:
+            heading = "Couldn't check the update server"
+            detail = shorten(error, 150)
+        elif available:
+            heading = "tune25 %s is ready" % latest_version
+            detail = "Okay installs the new release. Force update downloads the latest file again, even if the version already matches."
+        else:
+            heading = "You're up to date"
+            detail = "You're already on tune25 %s. You can still force-download the current release." % APP_VERSION
+        tk.Label(win, text=heading, bg=PANEL, fg=FG,
+                 font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=24)
+        tk.Label(win, text=detail, bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), wraplength=420, justify="left").pack(
+                     anchor="w", padx=24, pady=(7, 18))
+        buttons = tk.Frame(win, bg=PANEL)
+        buttons.pack(fill="x", padx=24, pady=(0, 20))
+        def okay():
+            win.destroy()
+            if available and not error:
+                self.install_update()
+        def force():
+            win.destroy()
+            self.install_update()
+        tk.Button(buttons, text="OKAY", command=okay, bg=FIELD, fg=FG,
+                  activebackground=SEL, activeforeground=FG, relief="flat",
+                  bd=0, padx=24, pady=11, cursor="hand2",
+                  font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Button(buttons, text="FORCE UPDATE  ↻", command=force, bg=ACCENT,
+                  fg="#071014", activebackground=ACCENT, activeforeground="#071014",
+                  relief="flat", bd=0, padx=20, pady=11, cursor="hand2",
+                  font=("Segoe UI", 9, "bold")).pack(side="right")
+
     def check_for_updates(self, automatic=False, force=False):
-        """Check for a newer release, or force-reinstall the current release."""
+        """Check GitHub, then offer Okay and Force Update in the same dialog."""
         if getattr(self, "_update_checking", False):
             return
         self._update_checking = True
 
         def worker():
-            result = None
+            latest_version = None
             error = None
             try:
                 req = urllib.request.Request(
@@ -851,35 +938,19 @@ class App:
                 )
                 with urllib.request.urlopen(req, timeout=12) as response:
                     latest_version = response.read().decode("utf-8").strip()
-                if latest_version and (force or latest_version != APP_VERSION):
-                    result = latest_version
+                if not latest_version:
+                    raise ValueError("The version file was empty.")
             except Exception as exc:
                 error = str(exc)
 
             def finish():
                 self._update_checking = False
-                if result:
-                    self._available_update = result
-                    if force:
-                        title = "Force update?"
-                        message = (
-                            f"Force-reinstall tune25 v{result}?\\n\\n"
-                            "This downloads the current GitHub release even if tune25 already says it is up to date. "
-                            "Your library and settings will be kept."
-                        )
-                    else:
-                        title = "Update available"
-                        message = (
-                            "A newer version of tune25 is available.\\n\\n"
-                            "Update now? Your library and settings will be kept."
-                        )
-                    if self.mb.askyesno(title, message, parent=self.root):
-                        self.install_update()
-                elif not automatic:
-                    if error:
-                        self.mb.showerror("Update check failed", "Couldn't check for updates.\\n" + error, parent=self.root)
-                    else:
-                        self.mb.showinfo("tune25 is up to date", "You're already using the latest version.", parent=self.root)
+                available = bool(latest_version and latest_version != APP_VERSION)
+                if error:
+                    if not automatic:
+                        self._show_update_options(error=error)
+                elif available or not automatic:
+                    self._show_update_options(latest_version, available=available)
             try:
                 self.root.after(0, finish)
             except Exception:
@@ -888,8 +959,8 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
 
     def force_update(self):
-        """Reinstall the latest published source even when the version number matches."""
-        self.check_for_updates(force=True)
+        """Compatibility method: force the latest published source download."""
+        self.install_update()
 
     def install_update(self):
         """Stage a verified source download, then replace the script after exit."""
@@ -952,33 +1023,56 @@ class App:
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
     def _apply_wallpaper_image(self):
-        """Show a user-selected wallpaper behind the lightweight Tk interface."""
+        """Load a personal image wallpaper, resized to the current window."""
         path = self.core.settings.get("custom_wallpaper", "")
         try:
             if self._wallpaper_label is not None:
                 self._wallpaper_label.destroy()
                 self._wallpaper_label = None
             self._wallpaper_photo = None
+            self._wallpaper_source = None
             if not path or not os.path.isfile(path):
                 return
-            try:
-                photo = self.tk.PhotoImage(file=path)
-            except Exception:
-                try:
-                    from PIL import Image, ImageTk
-                    image = Image.open(path).convert("RGB")
-                    photo = ImageTk.PhotoImage(image)
-                except Exception as exc:
-                    self.status("Wallpaper couldn't be loaded. Use PNG or GIF (JPG needs Pillow).", 7000)
-                    return
-            self._wallpaper_photo = photo
-            label = self.tk.Label(self.root, image=photo, bd=0, highlightthickness=0)
-            label.place(x=0, y=0, relwidth=1, relheight=1)
-            label.lower()
-            self._wallpaper_label = label
-        except Exception:
+            from PIL import Image
+            self._wallpaper_source = Image.open(path).convert("RGB")
+            self._render_wallpaper_image()
+        except Exception as exc:
+            self._wallpaper_source = None
             self._wallpaper_photo = None
-            self._wallpaper_label = None
+            if path:
+                self.status("Wallpaper couldn't be loaded: %s" % shorten(exc, 90), 7000)
+
+    def _render_wallpaper_image(self):
+        if self._wallpaper_source is None:
+            return
+        try:
+            from PIL import Image, ImageTk, ImageOps
+            width = max(400, self.root.winfo_width())
+            height = max(300, self.root.winfo_height())
+            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            image = ImageOps.fit(self._wallpaper_source, (width, height), method=resampling)
+            self._wallpaper_photo = ImageTk.PhotoImage(image)
+            if self._wallpaper_label is None or not self._wallpaper_label.winfo_exists():
+                self._wallpaper_label = self.tk.Label(
+                    self.root, image=self._wallpaper_photo, bd=0, highlightthickness=0)
+                self._wallpaper_label.place(x=0, y=0, relwidth=1, relheight=1)
+            else:
+                self._wallpaper_label.configure(image=self._wallpaper_photo)
+            self._wallpaper_label.lower()
+        except Exception:
+            pass
+
+    def _schedule_wallpaper_resize(self, event=None):
+        if event is not None and event.widget is not self.root:
+            return
+        if self._wallpaper_source is None:
+            return
+        try:
+            if self._wallpaper_resize_job:
+                self.root.after_cancel(self._wallpaper_resize_job)
+            self._wallpaper_resize_job = self.root.after(280, self._render_wallpaper_image)
+        except Exception:
+            pass
 
     def _apply_appearance_live(self):
         """Apply saved appearance to the running player without restarting."""
@@ -994,15 +1088,18 @@ class App:
         def recolor(widget):
             try:
                 options = widget.configure()
-                for option in ("bg", "background", "fg", "foreground", "insertbackground",
-                               "selectbackground", "selectforeground", "activebackground",
-                               "activeforeground", "highlightbackground", "troughcolor"):
+            except Exception:
+                options = {}
+            for option in ("bg", "background", "fg", "foreground", "insertbackground",
+                           "selectbackground", "selectforeground", "activebackground",
+                           "activeforeground", "highlightbackground", "troughcolor"):
+                try:
                     if option in options:
                         current = widget.cget(option)
                         if current in replacements:
                             widget.configure(**{option: replacements[current]})
-            except Exception:
-                pass
+                except Exception:
+                    continue
             try:
                 for child in widget.winfo_children():
                     recolor(child)
@@ -1040,7 +1137,7 @@ class App:
 
     def open_settings(self):
         tk = self.tk
-        from tkinter import colorchooser
+        from tkinter import colorchooser, filedialog
         cfg = self.core.settings
 
         win = tk.Toplevel(self.root)
@@ -1103,7 +1200,8 @@ class App:
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
         theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
-        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))\n        custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
+        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
+        custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
         accent_v = tk.StringVar(value=cfg.get("accent", ACCENT))
@@ -1271,14 +1369,37 @@ class App:
         tk.Label(footer, text="Your songs and playlists are safe.",
                  bg=BAR, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         def save_settings():
+            chosen_wallpaper = custom_wallpaper_v.get().strip()
+            if chosen_wallpaper and os.path.isfile(chosen_wallpaper):
+                wallpaper_dir = os.path.join(os.path.dirname(DATA_FILE), "wallpapers")
+                try:
+                    os.makedirs(wallpaper_dir, exist_ok=True)
+                    source_abs = os.path.abspath(chosen_wallpaper)
+                    target_dir = os.path.abspath(wallpaper_dir)
+                    if os.path.commonpath((source_abs, target_dir)) != target_dir:
+                        ext = os.path.splitext(source_abs)[1].lower()
+                        safe_name = hashlib.sha256(source_abs.encode("utf-8")).hexdigest()[:16] + ext
+                        target = os.path.join(wallpaper_dir, safe_name)
+                        if not os.path.isfile(target):
+                            shutil.copy2(source_abs, target)
+                        chosen_wallpaper = target
+                except Exception as exc:
+                    self.mb.showerror("Wallpaper could not be saved",
+                                      "tune25 couldn't keep a copy of that image.\n" + str(exc),
+                                      parent=win)
+                    return
             cfg.update({"theme": theme_v.get(), "wallpaper": wallpaper_v.get(),
+                        "custom_wallpaper": chosen_wallpaper,
                         "font": font_v.get(), "font_size": int(size_v.get()),
                         "accent": accent_v.get()})
             self.core.settings = cfg
-            self.core.save()
+            saved = self.core.save()
             self._apply_appearance_live()
             win.destroy()
-            self.status("Appearance updated — live, no restart needed.", 5000)
+            if saved:
+                self.status("Saved instantly — theme, fonts and wallpaper applied. No restart.", 6500)
+            else:
+                self.status("Appearance applied, but tune25 couldn't write settings to disk.", 7000)
         save = tk.Button(footer, text="SAVE CHANGES  →", command=save_settings,
                          bg=ACCENT, fg="#071014", activebackground=ACCENT,
                          activeforeground="#071014", relief="flat", bd=0,
@@ -1355,6 +1476,8 @@ class App:
                      ).pack(fill="x", padx=10, pady=3)
         self._button(side, "+  Add from link", self.add_link, SIDE, anchor="w"
                      ).pack(fill="x", padx=10, pady=3)
+        self._button(side, "♫  Free licensed music", self.open_free_music, SIDE, anchor="w"
+                     ).pack(fill="x", padx=10, pady=3)
         tk.Frame(side, bg=FIELD, height=1).pack(fill="x", padx=16, pady=(14, 0))
         tk.Label(side, text="YOUR MUSIC", bg=SIDE, fg=MUTED, font=self.f_small
                  ).pack(anchor="w", padx=20, pady=(18, 8))
@@ -1363,8 +1486,6 @@ class App:
         self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "↻  Check for updates", self.check_for_updates, SIDE, anchor="w"
-                     ).pack(side="bottom", fill="x", padx=8, pady=1)
-        self._button(side, "⚡  Force update?", self.force_update, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "⚙  Settings", self.open_settings, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=(1, 10))
@@ -1471,10 +1592,10 @@ class App:
                                      highlightthickness=1, highlightbackground="#263541")
         self.lyrics_panel.grid_propagate(False)
         self.lyrics_panel.grid_columnconfigure(0, weight=1)
-        self.lyrics_panel.grid_rowconfigure(2, weight=1)
+        self.lyrics_panel.grid_rowconfigure(5, weight=1)
         lyric_head = tk.Frame(self.lyrics_panel, bg=BG)
-        lyric_head.grid(row=0, column=0, sticky="ew", padx=16, pady=(18, 8))
-        tk.Label(lyric_head, text="LYRICS", bg=BG, fg=ACCENT,
+        lyric_head.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 7))
+        tk.Label(lyric_head, text="NOW PLAYING  /  LYRICS", bg=BG, fg=ACCENT,
                  font=self.f_bold).pack(side="left")
         self._lyrics_font_size = 11
         size_controls = tk.Frame(lyric_head, bg=BG)
@@ -1490,13 +1611,30 @@ class App:
                                 font=self.f_title, cursor="hand2")
         close_lyrics.pack(side="right")
         close_lyrics.bind("<Button-1>", lambda e: self.close_lyrics())
-        self.lyrics_title = tk.Label(self.lyrics_panel, text="Choose a song",
-                                     bg=BG, fg=FG, font=self.f_bold,
-                                     wraplength=250, justify="left", anchor="w")
-        self.lyrics_title.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+        self.lyrics_cover = tk.Canvas(self.lyrics_panel, width=156, height=156,
+                                      bg=PANEL, highlightthickness=1,
+                                      highlightbackground=FIELD, bd=0)
+        self.lyrics_cover.grid(row=1, column=0, padx=12, pady=(2, 8))
+        self.lyrics_song = tk.Label(self.lyrics_panel, text="Choose a song",
+                                    bg=BG, fg=FG, font=self.f_title,
+                                    wraplength=264, justify="center", anchor="center")
+        self.lyrics_song.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 1))
+        self.lyrics_artist = tk.Label(self.lyrics_panel, text="",
+                                      bg=BG, fg=MUTED, font=self.f_norm,
+                                      wraplength=264, justify="center", anchor="center")
+        self.lyrics_artist.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
+        next_card = tk.Frame(self.lyrics_panel, bg=PANEL, padx=12, pady=8,
+                             highlightthickness=1, highlightbackground=FIELD)
+        next_card.grid(row=4, column=0, sticky="ew", padx=12, pady=(0, 8))
+        tk.Label(next_card, text="UP NEXT", bg=PANEL, fg=ACCENT,
+                 font=self.f_small).pack(anchor="w")
+        self.lyrics_next = tk.Label(next_card, text="No queued track",
+                                    bg=PANEL, fg=FG, font=self.f_bold,
+                                    wraplength=245, justify="left", anchor="w")
+        self.lyrics_next.pack(anchor="w", fill="x", pady=(2, 0))
         lyric_body = tk.Frame(self.lyrics_panel, bg=PANEL,
                               highlightthickness=1, highlightbackground="#263541")
-        lyric_body.grid(row=2, column=0, sticky="nsew", padx=12, pady=(0, 14))
+        lyric_body.grid(row=5, column=0, sticky="nsew", padx=12, pady=(0, 12))
         self.lyrics_text = tk.Text(lyric_body, wrap="word", bg=PANEL, fg=FG,
                                    insertbackground=FG, relief="flat", borderwidth=0,
                                    padx=12, pady=18,
@@ -1548,13 +1686,14 @@ class App:
         self.np_artist = tk.Label(inner, text="", bg=BAR, fg=MUTED,
                                   font=self.f_small, anchor="w")
         self.np_artist.pack(anchor="w")
-        self._set_art("")
+        self._set_art("", None)
+        self._refresh_queue_preview()
 
         mid = tk.Frame(bar, bg=BAR)
         mid.grid(row=0, column=1, sticky="ew", padx=10)
         row = tk.Frame(mid, bg=BAR)
         row.pack(pady=(12, 5))
-        self.b_shuffle = self._button(row, "Shuffle", self.toggle_shuffle, BAR, width=8)
+        self.b_shuffle = self._button(row, "⇄  SHUFFLE", self.toggle_shuffle, BAR, width=11)
         self.b_prev = IconButton(row, "prev", px(34), self.prev_track)
         self.b_play = IconButton(row, "play", px(40), self.toggle_play)
         self.b_next = IconButton(row, "next", px(34), self.next_track)
@@ -1616,7 +1755,9 @@ class App:
             return False
 
     def _refresh_buttons(self):
-        self.b_shuffle.configure(fg=ACCENT if self.core.shuffle else FG)
+        self.b_shuffle.configure(
+            text="⇄  SHUFFLE ON" if self.core.shuffle else "⇄  SHUFFLE",
+            fg=ACCENT if self.core.shuffle else FG)
         names = {"off": "Repeat", "all": "Repeat all", "one": "Repeat 1"}
         self.b_repeat.configure(text=names[self.core.repeat],
                                 fg=FG if self.core.repeat == "off" else ACCENT)
@@ -1648,8 +1789,11 @@ class App:
             t = fmt_time(m["length"]) if m["length"] > 0 else "-"
             liked = p in self.core.playlists.get(self.liked_playlist, [])
             heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
+            title_text = m["title"]
+            if self._has_number_one_badge(m):
+                title_text = "🏆 #1  " + title_text
             self.tree.insert("", "end", iid=str(i),
-                             values=(i + 1, m["title"], m["artist"], t, heart),
+                             values=(i + 1, title_text, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
         name = "Library" if self.view is None else self.view
         n = len(self.view_paths)
@@ -1711,12 +1855,67 @@ class App:
         self._refresh_nav()
         self._refresh_list()
 
-    def _set_art(self, title):
-        c, s = self.art, self.art_size
-        c.delete("all")
-        c.create_rectangle(0, 0, s, s, fill=art_color(title) if title else FIELD, width=0)
-        if title:
-            c.create_text(s // 2, s // 2, text=title[:1].upper(), fill=FG, font=self.f_title)
+    @staticmethod
+    def _has_number_one_badge(meta):
+        for key in ("number_one", "is_number_one", "is_no1", "no1", "is_first_added"):
+            if meta.get(key) is True:
+                return True
+        value = str(meta.get("achievement", "")).strip().casefold()
+        return value in {"#1", "1", "number one", "number_one", "no. 1"}
+
+    def _cover_photo(self, path, size):
+        if not path or not os.path.isfile(path):
+            return None
+        try:
+            stamp = os.path.getmtime(path)
+            key = (path, int(size), stamp)
+            if key in self._album_photo_cache:
+                return self._album_photo_cache[key]
+            from PIL import Image, ImageTk, ImageOps
+            raw = embedded_cover_bytes(path)
+            if not raw:
+                return None
+            image = Image.open(io.BytesIO(raw)).convert("RGB")
+            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            image = ImageOps.fit(image, (int(size), int(size)), method=resampling)
+            photo = ImageTk.PhotoImage(image)
+            if len(self._album_photo_cache) >= 8:
+                self._album_photo_cache.pop(next(iter(self._album_photo_cache)))
+            self._album_photo_cache[key] = photo
+            return photo
+        except Exception:
+            return None
+
+    def _paint_cover(self, canvas, title, path, size):
+        canvas.delete("all")
+        photo = self._cover_photo(path, size)
+        if photo is not None:
+            canvas.create_image(size // 2, size // 2, image=photo)
+            canvas._cover_photo_ref = photo
+        else:
+            canvas._cover_photo_ref = None
+            canvas.create_rectangle(0, 0, size, size,
+                                    fill=art_color(title) if title else FIELD, width=0)
+            if title:
+                canvas.create_text(size // 2, size // 2, text=title[:1].upper(),
+                                   fill=FG, font=self.f_title)
+
+    def _set_art(self, title, path=None):
+        self._paint_cover(self.art, title, path, self.art_size)
+
+    def _set_lyrics_cover(self, path, title):
+        self._paint_cover(self.lyrics_cover, title, path, 156)
+
+    def _refresh_queue_preview(self):
+        if not hasattr(self, "lyrics_next"):
+            return
+        upcoming = self.core.up_next()
+        if not upcoming:
+            self.lyrics_next.configure(text="Queue finished")
+        else:
+            info = self.core.info(upcoming)
+            artist = info.get("artist") or "Unknown artist"
+            self.lyrics_next.configure(text="%s\n%s" % (info.get("title", "Untitled"), artist))
 
     def _selected_paths(self):
         out = []
@@ -1902,6 +2101,166 @@ class App:
         if files:
             self._add(files)
 
+    def open_free_music(self):
+        """Browse Internet Archive audio records carrying a Creative Commons licence."""
+        tk = self.tk
+        win = tk.Toplevel(self.root)
+        win.title("tune25  /  Free licensed music")
+        win.configure(bg=BG)
+        win.geometry("850x570")
+        win.minsize(680, 460)
+        win.transient(self.root)
+        win.grab_set()
+        tk.Label(win, text="FREE & OPEN MUSIC", bg=BG, fg=ACCENT,
+                 font=("Segoe UI", 22, "bold")).pack(anchor="w", padx=24, pady=(22, 2))
+        tk.Label(win, text="Search Internet Archive audio with a visible Creative Commons licence.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=25, pady=(0, 14))
+        search_row = tk.Frame(win, bg=BG)
+        search_row.pack(fill="x", padx=24, pady=(0, 12))
+        query_v = tk.StringVar()
+        search_entry = tk.Entry(search_row, textvariable=query_v, bg=FIELD, fg=FG,
+                                insertbackground=FG, relief="flat",
+                                font=("Segoe UI", 10))
+        search_entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 8))
+        status_v = tk.StringVar(value="Search tracks, artists or styles.")
+        tk.Label(win, textvariable=status_v, bg=BG, fg=MUTED,
+                 font=("Segoe UI", 8), anchor="w").pack(fill="x", padx=25, pady=(0, 7))
+        table_frame = tk.Frame(win, bg=PANEL)
+        table_frame.pack(fill="both", expand=True, padx=24, pady=(0, 12))
+        columns = ("title", "artist", "licence")
+        table = self.ttk.Treeview(table_frame, columns=columns, show="headings",
+                                  selectmode="browse")
+        table.heading("title", text="TRACK")
+        table.heading("artist", text="ARTIST / CREATOR")
+        table.heading("licence", text="LICENCE")
+        table.column("title", width=300, minwidth=160)
+        table.column("artist", width=190, minwidth=110)
+        table.column("licence", width=220, minwidth=130)
+        scroll = self.ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
+        table.configure(yscrollcommand=scroll.set)
+        table.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        bottom = tk.Frame(win, bg=BG)
+        bottom.pack(fill="x", padx=24, pady=(0, 20))
+        state = {"items": []}
+
+        def render(items, message):
+            if not win.winfo_exists():
+                return
+            state["items"] = items
+            table.delete(*table.get_children())
+            for i, item in enumerate(items):
+                licence = item.get("licenseurl", "")
+                slug = os.path.basename(urllib.parse.urlparse(licence).path.rstrip("/")) or "CC"
+                table.insert("", "end", iid=str(i),
+                             values=(item.get("title") or "Untitled",
+                                     item.get("creator") or "Unknown",
+                                     slug.upper()))
+            status_v.set(message)
+
+        def do_search(_event=None):
+            query = query_v.get().strip()
+            status_v.set("Searching the licensed catalogue…")
+            table.delete(*table.get_children())
+            def worker():
+                try:
+                    q = "mediatype:audio AND licenseurl:creativecommons.org"
+                    if query:
+                        safe = query.replace("\\", " ").replace('"', " ").strip()
+                        q += ' AND (title:"%s" OR creator:"%s")' % (safe, safe)
+                    params = [
+                        ("q", q), ("rows", "50"), ("page", "1"), ("output", "json"),
+                        ("sort[]", "downloads desc"),
+                        ("fl[]", "identifier"), ("fl[]", "title"),
+                        ("fl[]", "creator"), ("fl[]", "licenseurl"),
+                    ]
+                    url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params)
+                    req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.2"})
+                    with urllib.request.urlopen(req, timeout=20) as response:
+                        data = json.loads(response.read().decode("utf-8", errors="replace"))
+                    docs = data.get("response", {}).get("docs", [])
+                    items = []
+                    for item in docs:
+                        licence = str(item.get("licenseurl") or "")
+                        host = (urllib.parse.urlparse(licence).hostname or "").lower()
+                        path = urllib.parse.urlparse(licence).path.lower()
+                        if host not in ("creativecommons.org", "www.creativecommons.org"):
+                            continue
+                        if not (path.startswith("/licenses/") or path.startswith("/publicdomain/zero/")
+                                or path.startswith("/publicdomain/mark/")):
+                            continue
+                        items.append(item)
+                    message = "%d licensed result(s). Open each licence before using it in a public or commercial project." % len(items)
+                    self.root.after(0, lambda: render(items, message))
+                except Exception as exc:
+                    self.root.after(0, lambda: render([], "Search failed: %s" % shorten(exc, 150)))
+            threading.Thread(target=worker, daemon=True).start()
+
+        def open_licence():
+            selected = table.selection()
+            if not selected:
+                return
+            item = state["items"][int(selected[0])]
+            link = item.get("licenseurl", "")
+            if link:
+                webbrowser.open(link)
+
+        def download_selected():
+            selected = table.selection()
+            if not selected:
+                status_v.set("Choose a track first.")
+                return
+            item = state["items"][int(selected[0])]
+            identifier = item.get("identifier")
+            licence = item.get("licenseurl", "")
+            status_v.set("Checking item files and licence…")
+            def worker():
+                try:
+                    if not identifier:
+                        raise DownloadError("The catalogue record has no item identifier.")
+                    details = _http_json("https://archive.org/metadata/" + urllib.parse.quote(identifier, safe=""))
+                    files = details.get("files", [])
+                    candidates = []
+                    for entry in files:
+                        name = str(entry.get("name", ""))
+                        ext = os.path.splitext(name)[1].lower()
+                        if ext in AUDIO_EXT and not entry.get("private"):
+                            candidates.append(entry)
+                    if not candidates:
+                        raise DownloadError("This record has no downloadable MP3, OGG, WAV or FLAC file.")
+                    candidates.sort(key=lambda x: (
+                        x.get("source") != "original",
+                        os.path.splitext(str(x.get("name", "")))[1].lower() != ".mp3",
+                        int(x.get("size") or 0) > MAX_DOWNLOAD))
+                    filename = str(candidates[0]["name"])
+                    url = "https://archive.org/download/%s/%s" % (
+                        urllib.parse.quote(identifier, safe=""),
+                        urllib.parse.quote(filename, safe=""))
+                    path = download_audio(url, DOWNLOAD_DIR)
+                    def completed():
+                        if not win.winfo_exists():
+                            return
+                        self._add([path])
+                        self.status("Added Creative Commons music: %s" % os.path.basename(path), 7000)
+                        status_v.set("Added to your tune25 library. Attribution may be required by the licence.")
+                    self.root.after(0, completed)
+                except Exception as exc:
+                    self.root.after(0, lambda: status_v.set("Download failed: %s" % shorten(exc, 150)))
+            threading.Thread(target=worker, daemon=True).start()
+
+        tk.Button(search_row, text="SEARCH", command=do_search, bg=ACCENT, fg="#071014",
+                  activebackground=ACCENT, relief="flat", bd=0, padx=18, pady=9,
+                  cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right")
+        tk.Button(bottom, text="OPEN LICENCE", command=open_licence, bg=FIELD, fg=FG,
+                  activebackground=SEL, relief="flat", bd=0, padx=14, pady=10,
+                  cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Button(bottom, text="DOWNLOAD TO MY LIBRARY  ↓", command=download_selected,
+                  bg=ACCENT, fg="#071014", activebackground=ACCENT,
+                  relief="flat", bd=0, padx=18, pady=10,
+                  cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right")
+        search_entry.bind("<Return>", do_search)
+        do_search()
+
     def add_link(self):
         if self._dl_busy:
             self.status("A download is already running.")
@@ -2027,7 +2386,10 @@ class App:
         request_id = self._lyrics_request
         info = self.core.info(path)
         title, artist = info.get("title", ""), info.get("artist", "")
-        self.lyrics_title.configure(text=title + ("\n" + artist if artist else ""))
+        self.lyrics_song.configure(text=title or os.path.basename(path))
+        self.lyrics_artist.configure(text=artist or "Unknown artist")
+        self._set_lyrics_cover(path, title)
+        self._refresh_queue_preview()
         text = self.lyrics_text
         text.configure(state="normal")
         text.delete("1.0", "end")
@@ -2157,7 +2519,8 @@ class App:
             self.length = m["length"]
             self.np_title.configure(text=shorten(m["title"], 26))
             self.np_artist.configure(text=shorten(m["artist"], 32))
-            self._set_art(m["title"])
+            self._set_art(m["title"], path)
+            self._refresh_queue_preview()
             self.t_tot.configure(text=fmt_time(self.length) if self.length > 0 else "--:--")
             self._time_text = ("", "")
             self._refresh_buttons()
@@ -2219,6 +2582,7 @@ class App:
     def toggle_shuffle(self):
         self.core.toggle_shuffle()
         self._refresh_buttons()
+        self._refresh_queue_preview()
 
     def cycle_repeat(self):
         self.core.cycle_repeat()
