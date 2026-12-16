@@ -1816,7 +1816,7 @@ class App:
                  font=(fam, fs + 8, "bold")).pack(side="left", padx=(0, 8))
         self.vol = Bar(right, px(28), on_drag=self._vol_drag,
                        on_commit=self._vol_commit)
-        self.vol.c.configure(height=px(28))
+        self.vol.c.configure(width=px(150), height=px(28))
         self.vol.c.pack(side="left", fill="x", expand=True, padx=(0, 8), pady=(0, 0))
         self.vol_value = tk.Label(right, text="80%", bg=BAR, fg=FG, font=self.f_small, width=4)
         self.vol_value.pack(side="left")
@@ -2068,10 +2068,9 @@ class App:
             return "COOL"
         return "COMMON"
 
-    @classmethod
-    def _song_badges(cls, meta):
-        # Every library track gets the visible #1 marker; its colour reflects rarity.
-        return ["#1", cls._song_rarity(cls._song_stream_count(meta))]
+    def _song_badges(self, meta):
+        streams = self._song_stream_count(meta)
+        return (["#1", self._song_rarity(streams)] if streams is not None else [])
 
     @classmethod
     def _has_number_one_badge(cls, meta):
