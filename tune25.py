@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -945,6 +945,59 @@ class App:
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
+    def _apply_appearance_live(self):
+        """Apply saved appearance to the running player without restarting."""
+        old = getattr(self, "_previous_palette", {})
+        self._load_appearance_settings()
+        palette_keys = ("BG", "PANEL", "SIDE", "BAR", "FIELD", "SEL", "HOVER", "NAV_SEL", "FG", "MUTED", "ACCENT")
+        new = {key: globals()[key] for key in palette_keys}
+        replacements = {old[k]: new[k] for k in palette_keys if k in old and old[k] != new[k]}
+        replacements.update({
+            "#17232e": new["FIELD"], "#263541": new["FIELD"],
+            "#d9dfe5": new["FG"], "#ff405d": "#ff405d",
+        })
+        def recolor(widget):
+            try:
+                options = widget.configure()
+                for option in ("bg", "background", "fg", "foreground", "insertbackground",
+                               "selectbackground", "selectforeground", "activebackground",
+                               "activeforeground", "highlightbackground", "troughcolor"):
+                    if option in options:
+                        current = widget.cget(option)
+                        if current in replacements:
+                            widget.configure(**{option: replacements[current]})
+            except Exception:
+                pass
+            try:
+                for child in widget.winfo_children():
+                    recolor(child)
+            except Exception:
+                pass
+        recolor(self.root)
+        try:
+            self.f_norm.configure(family=self._font_family, size=self._font_size, weight="normal")
+            self.f_bold.configure(family=self._font_family, size=self._font_size, weight="bold")
+            self.f_title.configure(family=self._font_family, size=self._font_size + 9, weight="bold")
+            self.f_big.configure(family=self._font_family, size=self._font_size + 17, weight="bold")
+            self.f_small.configure(family=self._font_family, size=max(8, self._font_size - 1))
+            style = self.ttk.Style(self.root)
+            style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                            foreground=FG, font=self.f_norm)
+            style.configure("Treeview.Heading", background=FIELD, foreground=MUTED,
+                            font=self.f_bold)
+            style.configure("Vertical.TScrollbar", background=FIELD,
+                            troughcolor=PANEL, arrowcolor=MUTED)
+            self.tree.tag_configure("hover", background=HOVER)
+            self.tree.tag_configure("playing", foreground=ACCENT)
+            self.tree.tag_configure("heart_hover", foreground=FG)
+        except Exception:
+            pass
+        self._previous_palette = new
+        try:
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
     def open_settings(self):
         tk = self.tk
         from tkinter import colorchooser
@@ -962,7 +1015,7 @@ class App:
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
         tk.Label(rail, text="◈  tune25", bg=SIDE, fg=FG,
-                 font=("Segoe UI", 21, "bold")).pack(anchor="w", padx=22, pady=(27, 1))
+                 font=("Segoe UI", 23, "bold")).pack(anchor="w", padx=22, pady=(27, 1))
         tk.Label(rail, text="CONTROL CENTER", bg=SIDE, fg=ACCENT,
                  font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=25, pady=(0, 30))
         tk.Frame(rail, bg=FIELD, height=1).pack(fill="x", padx=18, pady=(0, 20))
@@ -982,9 +1035,9 @@ class App:
         titlebox = tk.Frame(header, bg=BG)
         titlebox.pack(side="left", fill="x", expand=True)
         tk.Label(titlebox, text="Settings", bg=BG, fg=FG,
-                 font=("Segoe UI", 25, "bold")).pack(anchor="w")
+                 font=("Segoe UI", 32, "bold")).pack(anchor="w")
         tk.Label(titlebox, text="Make every detail feel like yours.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(3, 0))
+                 bg=BG, fg=MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=(5, 0))
         close = tk.Label(header, text="✕", bg=PANEL, fg=MUTED,
                          font=("Segoe UI", 12, "bold"), padx=13, pady=9, cursor="hand2")
         close.pack(side="right", anchor="n")
@@ -1017,13 +1070,13 @@ class App:
 
         def section(text):
             tk.Label(content, text=text, bg=BG, fg=ACCENT,
-                     font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(6, 9))
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(9, 11))
         def card(title, desc):
             box = tk.Frame(content, bg=PANEL, padx=18, pady=16,
                            highlightthickness=1, highlightbackground=FIELD)
             box.pack(fill="x", pady=(0, 14))
             tk.Label(box, text=title, bg=PANEL, fg=FG,
-                     font=("Segoe UI", 11, "bold")).pack(anchor="w")
+                     font=("Segoe UI", 13, "bold")).pack(anchor="w")
             tk.Label(box, text=desc, bg=PANEL, fg=MUTED,
                      font=("Segoe UI", 9), wraplength=590,
                      justify="left").pack(anchor="w", pady=(3, 12))
@@ -1154,10 +1207,9 @@ class App:
                         "accent": accent_v.get()})
             self.core.settings = cfg
             self.core.save()
-            self.mb.showinfo("Settings saved",
-                             "Your new look is saved. Restart tune25 to apply it across the player.",
-                             parent=win)
+            self._apply_appearance_live()
             win.destroy()
+            self.status("Appearance updated — live, no restart needed.", 5000)
         save = tk.Button(footer, text="SAVE CHANGES  →", command=save_settings,
                          bg=ACCENT, fg="#071014", activebackground=ACCENT,
                          activeforeground="#071014", relief="flat", bd=0,
