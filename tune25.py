@@ -2008,7 +2008,7 @@ class App:
         # Local tags often include featured artists or multiple credited names,
         # while Kworb's all-time list may store only the primary artist.
         candidates = []
-        for credited in re.split(r";|,|\\s+feat(?:uring)?\\.?\\s+|\\s+ft\\.?\\s+|\\s*&\\s*", artist):
+        for credited in re.split(r";|,|\s+feat(?:uring)?\.?\s+|\s+ft\.?\s+|\s*&\s*", artist):
             credited = credited.strip()
             if credited:
                 value = self._kworb_streams.get((title, credited))
