@@ -1120,12 +1120,13 @@ class App:
             else:
                 photo = self._wallpaper_source
                 sw, sh = photo.width(), photo.height()
-                ratio = max(sw / max(1, width), sh / max(1, height))
-                divisor = max(1, int(ratio + 0.999))
-                if divisor > 1:
-                    photo = photo.subsample(divisor, divisor)
+                # Cover the banner without distorting the original aspect ratio.
+                if sw >= width and sh >= height:
+                    divisor = max(1, int(min(sw / max(1, width), sh / max(1, height))))
+                    if divisor > 1:
+                        photo = photo.subsample(divisor, divisor)
                 else:
-                    grow = min(width // max(1, sw), height // max(1, sh))
+                    grow = max(1, int(max(width / max(1, sw), height / max(1, sh)) + 0.999))
                     if grow > 1:
                         photo = photo.zoom(grow, grow)
                 self._wallpaper_photo = photo
@@ -1189,8 +1190,8 @@ class App:
         try:
             self.f_norm.configure(family=self._font_family, size=self._font_size, weight="normal")
             self.f_bold.configure(family=self._font_family, size=self._font_size, weight="bold")
-            self.f_title.configure(family=self._font_family, size=self._font_size + 9, weight="bold")
-            self.f_big.configure(family=self._font_family, size=self._font_size + 17, weight="bold")
+            self.f_title.configure(family=self._font_family, size=self._font_size + 11, weight="bold")
+            self.f_big.configure(family=self._font_family, size=self._font_size + 20, weight="bold")
             self.f_small.configure(family=self._font_family, size=max(8, self._font_size - 1))
             style = self.ttk.Style(self.root)
             style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
@@ -1556,7 +1557,7 @@ class App:
         brand_text.pack(side="left")
         tk.Label(brand_text, text="tune25", bg=SIDE, fg=FG,
                  font=self.f_title).pack(anchor="w")
-        tk.Label(brand_text, text="PERSONAL AUDIO SYSTEM", bg=SIDE, fg=MUTED,
+        tk.Label(brand_text, text="YOUR MUSIC UNIVERSE", bg=SIDE, fg=MUTED,
                  font=(fam, max(7, fs - 3), "bold")).pack(anchor="w", pady=(1, 0))
         self._button(side, "+  Add folder", self.add_folder, SIDE, anchor="w"
                      ).pack(fill="x", padx=10, pady=3)
