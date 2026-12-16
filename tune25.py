@@ -338,6 +338,7 @@ class Core:
         self.queue = []        # paths in the order of the list they were started from
         self.order = []        # indexes into queue, in play order
         self.pos = -1          # position inside self.order
+        self._undo_state = None
         self.load()
 
     # ---- saving / loading ------------------------------------------------
@@ -450,14 +451,50 @@ class Core:
             self.save()
         return added
 
+    def _remember_undo(self):
+        """Keep one in-session snapshot so the last removal can be reversed."""
+        self._undo_state = {
+            "library": list(self.library),
+            "meta": {p: dict(m) for p, m in self.meta.items()},
+            "playlists": {n: list(items) for n, items in self.playlists.items()},
+        }
+
+    def undo_last_removal(self):
+        """Restore the library and playlists from the most recent removal."""
+        if self._undo_state is None:
+            return False
+        state = self._undo_state
+        self.library = list(state["library"])
+        self.meta = {p: dict(m) for p, m in state["meta"].items()}
+        self.playlists = {n: list(items) for n, items in state["playlists"].items()}
+        self._undo_state = None
+        self.save()
+        return True
+
     def remove_from_library(self, paths):
         gone = set(paths)
+        if not gone:
+            return
+        self._remember_undo()
         self.library = [p for p in self.library if p not in gone]
         for p in gone:
             self.meta.pop(p, None)
         for name in self.playlists:
             self.playlists[name] = [p for p in self.playlists[name] if p not in gone]
         self.save()
+
+    def delete_all_library(self):
+        """Remove every library track (not the audio files on disk)."""
+        if not self.library:
+            return 0
+        count = len(self.library)
+        self._remember_undo()
+        self.library = []
+        self.meta = {}
+        for name in self.playlists:
+            self.playlists[name] = []
+        self.save()
+        return count
 
     # ---- playlists --------------------------------------------------------
     def create_playlist(self, name):
@@ -928,6 +965,10 @@ class App:
                  ).pack(anchor="w", padx=20, pady=(18, 8))
         self._button(side, "Delete playlist", self.delete_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=(0, 8))
+        self._button(side, "Undo last deletion", self.undo_deletion, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=1)
+        self._button(side, "Delete all songs", self.delete_all_songs, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "⚙  Settings", self.open_settings, SIDE, anchor="w"
@@ -1351,12 +1392,48 @@ class App:
             if not self.mb.askyesno(
                     APP_NAME,
                     "Remove %d track(s) from your library and playlists?\n"
-                    "The files on your computer are NOT deleted." % len(paths)):
+                    "The files on your computer are NOT deleted.\n\n"
+                    "You can use Undo last deletion to restore them." % len(paths)):
                 return
             self.core.remove_from_library(paths)
         else:
+            # Playlist-only removals are also undoable without deleting library songs.
+            snapshot = {
+                "library": list(self.core.library),
+                "meta": {p: dict(m) for p, m in self.core.meta.items()},
+                "playlists": {n: list(items) for n, items in self.core.playlists.items()},
+            }
+            self.core._undo_state = snapshot
             self.core.remove_from_playlist(self.view, paths)
         self._refresh_list()
+        self.status("Removed. Use “Undo last deletion” to restore.")
+
+    def delete_all_songs(self):
+        if self.view is not None:
+            self.status("Open Library first to delete all songs.")
+            return
+        count = len(self.core.library)
+        if not count:
+            self.status("Your library is already empty.")
+            return
+        if not self.mb.askyesno(
+                APP_NAME,
+                "Delete ALL %d songs from your tune25 library?\n\n"
+                "This also clears playlist entries, but does NOT delete audio "
+                "files from your computer. You can undo this once." % count):
+            return
+        self.core.delete_all_library()
+        self._refresh_nav()
+        self._refresh_list()
+        self.status("Deleted all %d songs. Use “Undo last deletion” to restore them." % count, 10000)
+
+    def undo_deletion(self):
+        if not self.core.undo_last_removal():
+            self.status("Nothing to undo.")
+            return
+        self._refresh_nav()
+        self._refresh_list()
+        self.status("Last deletion undone. Your songs and playlists are restored.", 8000)
 
     # ---- library / playlist actions ---------------------------------------
     def _add(self, paths):
