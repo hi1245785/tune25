@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -54,17 +54,17 @@ CT_EXT = {
 }
 
 # colours
-BG = "#070b14"
-PANEL = "#0d1422"
-SIDE = "#090f1c"
-BAR = "#080e19"
-FIELD = "#151f32"
-SEL = "#202e49"
-HOVER = "#17243a"
-NAV_SEL = "#182c49"
-FG = "#f1f5ff"
-MUTED = "#8998b5"
-ACCENT = "#72f2dc"
+BG = "#090611"
+PANEL = "#160F24"
+SIDE = "#100A1B"
+BAR = "#0D0817"
+FIELD = "#24172F"
+SEL = "#3A214B"
+HOVER = "#2E1A3E"
+NAV_SEL = "#351743"
+FG = "#FFF4FF"
+MUTED = "#B9A7C9"
+ACCENT = "#FF54C8"
 
 
 # --------------------------------------------------------------------------
@@ -869,6 +869,7 @@ class App:
         self._previous_palette = {key: globals()[key] for key in
                                   ("BG", "PANEL", "SIDE", "BAR", "FIELD", "SEL",
                                    "HOVER", "NAV_SEL", "FG", "MUTED", "ACCENT")}
+        self.root.update_idletasks()
         self._apply_wallpaper_image()
         self.root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         self.audio.set_volume(self.core.volume)
@@ -1013,59 +1014,133 @@ class App:
         cfg = self.core.settings
         theme = cfg.get("theme", "cyber")
         palettes = {
-            "cyber": ("#070b14", "#0d1422", "#090f1c", "#080e19", "#151f32", "#202e49", "#17243a", "#182c49", "#f1f5ff", "#8998b5"),
-            "midnight": ("#080b18", "#11152a", "#0b1022", "#090d1d", "#1a2040", "#2a3158", "#1b2342", "#26305b", "#f4f2ff", "#9999bd"),
-            "aurora": ("#071311", "#0d1c1b", "#091614", "#081310", "#142b27", "#1d4039", "#17312d", "#1b4038", "#effff9", "#8caea4"),
-            "dark": ("#090d12", "#101720", "#0b1119", "#0b121a", "#1a2632", "#243746", "#17232e", "#183d3a", "#f3f7fa", "#91a0ad"),
-            "light": ("#edf1f8", "#ffffff", "#e3e9f3", "#f7f9fd", "#e8edf6", "#d4deed", "#e8eef7", "#d9e5f5", "#172238", "#63728b"),
-            "amoled": ("#000000", "#080808", "#030303", "#050505", "#171717", "#292929", "#111111", "#142d2a", "#f5f5f5", "#929292"),
+            "cyber": ("#090611", "#160F24", "#100A1B", "#0D0817", "#24172F", "#3A214B", "#2E1A3E", "#351743", "#FFF4FF", "#B9A7C9"),
+            "midnight": ("#090817", "#15132B", "#0D0D20", "#0A0A19", "#201D3B", "#39305F", "#2A254A", "#342B61", "#F5F1FF", "#A9A4C7"),
+            "aurora": ("#061014", "#0D1F29", "#08171F", "#07131B", "#15313D", "#245163", "#1A3D4B", "#1D4B5C", "#E8FBFF", "#91B8C5"),
+            "dark": ("#0B0B0E", "#17171D", "#101015", "#0C0C11", "#25252D", "#444451", "#33333D", "#3D3D4B", "#F7F5FA", "#AAA7B5"),
+            "light": ("#F4EFF8", "#FFFFFF", "#E8DFF0", "#F7F1FA", "#E8DDF0", "#D6BDE8", "#E9DDF0", "#E0C9EF", "#21132B", "#74627F"),
+            "amoled": ("#000000", "#09070D", "#030205", "#050307", "#17121B", "#33213D", "#24172D", "#35133F", "#FFF7FF", "#AFA0B5"),
         }
         BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED = palettes.get(theme, palettes["cyber"])
-        ACCENT = cfg.get("accent", "#72f2dc")
-        wallpaper = cfg.get("wallpaper", "default")
-        wallpaper_colors = {"default": None, "ocean": "#0b1c2b", "purple": "#171126", "forest": "#0c211b", "rose": "#28131f", "slate": "#182235", "nebula": "#17132c", "ember": "#28170f"}
+        saved_accent = str(cfg.get("accent", "#FF54C8")).strip()
+        if saved_accent.lower() in ("#72f2dc", "#72f2dcff"):
+            saved_accent = "#FF54C8"
+            cfg["accent"] = saved_accent
+        ACCENT = saved_accent or "#FF54C8"
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
-    def _apply_wallpaper_image(self):
-        """Load a personal image wallpaper, resized to the current window."""
-        path = self.core.settings.get("custom_wallpaper", "")
+    def _wallpaper_native_png(self, path):
+        """Convert formats Tk cannot read (notably JPEG) using Windows' built-in imaging."""
+        if sys.platform != "win32":
+            return None
         try:
-            if self._wallpaper_label is not None:
-                self._wallpaper_label.destroy()
-                self._wallpaper_label = None
-            self._wallpaper_photo = None
-            self._wallpaper_source = None
-            if not path or not os.path.isfile(path):
-                return
-            from PIL import Image
-            self._wallpaper_source = Image.open(path).convert("RGB")
+            folder = os.path.join(os.path.dirname(DATA_FILE), "wallpapers")
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(
+                folder, "tk-" + hashlib.sha256(os.path.abspath(path).encode("utf-8")).hexdigest()[:18] + ".png")
+            if not os.path.isfile(target) or os.path.getmtime(target) < os.path.getmtime(path):
+                source_ps = os.path.abspath(path).replace("'", "''")
+                target_ps = target.replace("'", "''")
+                script = (
+                    "Add-Type -AssemblyName System.Drawing; "
+                    "$im=[System.Drawing.Image]::FromFile('" + source_ps + "'); "
+                    "try {$im.Save('" + target_ps + "', [System.Drawing.Imaging.ImageFormat]::Png)} "
+                    "finally {$im.Dispose()}"
+                )
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive",
+                     "-ExecutionPolicy", "Bypass", "-Command", script],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25
+                )
+            return target if os.path.isfile(target) and os.path.getsize(target) else None
+        except Exception:
+            return None
+
+    def _apply_wallpaper_image(self):
+        """Load a personal image and paint it visibly into the player's hero banner."""
+        canvas = getattr(self, "wallpaper_banner", None)
+        path = self.core.settings.get("custom_wallpaper", "")
+        self._wallpaper_error = ""
+        self._wallpaper_source = None
+        self._wallpaper_backend = None
+        self._wallpaper_photo = None
+        if canvas is None:
+            self._wallpaper_error = "Wallpaper banner is not ready."
+            return False
+        canvas.delete("all")
+        canvas.configure(bg=BG)
+        if not path:
+            canvas.configure(bg=BG)
+            return True
+        if not os.path.isfile(path):
+            self._wallpaper_error = "The saved wallpaper file can't be found."
+            return False
+        try:
+            try:
+                from PIL import Image
+                self._wallpaper_source = Image.open(path).convert("RGB")
+                self._wallpaper_backend = "pillow"
+            except ImportError:
+                native_path = path
+                try:
+                    self._wallpaper_source = self.tk.PhotoImage(file=native_path)
+                except Exception:
+                    native_path = self._wallpaper_native_png(path)
+                    if not native_path:
+                        raise RuntimeError(
+                            "This image needs Pillow or Windows image conversion. "
+                            "Use PNG/GIF or update the tune25 launcher to install Pillow."
+                        )
+                    self._wallpaper_source = self.tk.PhotoImage(file=native_path)
+                self._wallpaper_backend = "tk"
             self._render_wallpaper_image()
+            return True
         except Exception as exc:
             self._wallpaper_source = None
             self._wallpaper_photo = None
-            if path:
-                self.status("Wallpaper couldn't be loaded: %s" % shorten(exc, 90), 7000)
+            self._wallpaper_error = "Wallpaper could not be opened: %s" % shorten(exc, 115)
+            canvas.delete("all")
+            canvas.configure(bg=BG)
+            return False
 
     def _render_wallpaper_image(self):
-        if self._wallpaper_source is None:
+        canvas = getattr(self, "wallpaper_banner", None)
+        if canvas is None or self._wallpaper_source is None:
             return
         try:
-            from PIL import Image, ImageTk, ImageOps
-            width = max(400, self.root.winfo_width())
-            height = max(300, self.root.winfo_height())
-            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
-            image = ImageOps.fit(self._wallpaper_source, (width, height), method=resampling)
-            self._wallpaper_photo = ImageTk.PhotoImage(image)
-            if self._wallpaper_label is None or not self._wallpaper_label.winfo_exists():
-                self._wallpaper_label = self.tk.Label(
-                    self.root, image=self._wallpaper_photo, bd=0, highlightthickness=0)
-                self._wallpaper_label.place(x=0, y=0, relwidth=1, relheight=1)
+            width = max(1, canvas.winfo_width())
+            height = max(1, canvas.winfo_height())
+            canvas.delete("all")
+            if self._wallpaper_backend == "pillow":
+                from PIL import Image, ImageTk, ImageOps
+                resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+                image = ImageOps.fit(self._wallpaper_source, (width, height), method=resampling)
+                self._wallpaper_photo = ImageTk.PhotoImage(image)
             else:
-                self._wallpaper_label.configure(image=self._wallpaper_photo)
-            self._wallpaper_label.lower()
-        except Exception:
-            pass
+                photo = self._wallpaper_source
+                sw, sh = photo.width(), photo.height()
+                ratio = max(sw / max(1, width), sh / max(1, height))
+                divisor = max(1, int(ratio + 0.999))
+                if divisor > 1:
+                    photo = photo.subsample(divisor, divisor)
+                else:
+                    grow = min(width // max(1, sw), height // max(1, sh))
+                    if grow > 1:
+                        photo = photo.zoom(grow, grow)
+                self._wallpaper_photo = photo
+            canvas.create_image(width // 2, height // 2,
+                                image=self._wallpaper_photo, anchor="center")
+            canvas.create_rectangle(0, 0, width, height, fill=BG,
+                                    stipple="gray50", outline="")
+            canvas.create_rectangle(0, height - 4, width, height,
+                                    fill=ACCENT, outline="")
+            canvas.create_text(width - 20, height - 17,
+                               text="YOUR SOUND. YOUR WORLD.",
+                               fill=FG, anchor="e",
+                               font=("Segoe UI", 8, "bold"))
+        except Exception as exc:
+            self._wallpaper_error = "Wallpaper preview failed: %s" % shorten(exc, 100)
 
     def _schedule_wallpaper_resize(self, event=None):
         if event is not None and event.widget is not self.root:
@@ -1127,18 +1202,21 @@ class App:
             self.tree.tag_configure("hover", background=HOVER)
             self.tree.tag_configure("playing", foreground=ACCENT)
             self.tree.tag_configure("heart_hover", foreground=FG)
+            self.tree.tag_configure("heart_liked", foreground="#FF6B9D")
         except Exception:
             pass
+        wallpaper_ok = False
         try:
             self.root.configure(bg=BG)
-            self._apply_wallpaper_image()
+            wallpaper_ok = self._apply_wallpaper_image()
         except Exception:
-            pass
+            wallpaper_ok = False
         self._previous_palette = new
         try:
             self.root.update_idletasks()
         except Exception:
             pass
+        return wallpaper_ok
 
     def open_settings(self):
         tk = self.tk
@@ -1148,17 +1226,17 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("tune25  /  Control Center")
         win.configure(bg=BG)
-        win.geometry("920x720")
-        win.minsize(780, 620)
+        win.geometry("1020x760")
+        win.minsize(820, 640)
         win.transient(self.root)
         win.grab_set()
 
         rail = tk.Frame(win, bg=SIDE, width=215)
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
-        tk.Label(rail, text="◈  tune25", bg=SIDE, fg=FG,
-                 font=("Segoe UI", 23, "bold")).pack(anchor="w", padx=22, pady=(27, 1))
-        tk.Label(rail, text="CONTROL CENTER", bg=SIDE, fg=ACCENT,
+        tk.Label(rail, text="✦  tune25", bg=SIDE, fg=FG,
+                 font=("Segoe UI", 25, "bold")).pack(anchor="w", padx=22, pady=(27, 1))
+        tk.Label(rail, text="THE LISTENING STUDIO", bg=SIDE, fg=ACCENT,
                  font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=25, pady=(0, 30))
         tk.Frame(rail, bg=FIELD, height=1).pack(fill="x", padx=18, pady=(0, 20))
         tk.Label(rail, text="PERSONALIZATION", bg=SIDE, fg=MUTED,
@@ -1176,10 +1254,10 @@ class App:
         header.pack(fill="x", padx=30, pady=(25, 18))
         titlebox = tk.Frame(header, bg=BG)
         titlebox.pack(side="left", fill="x", expand=True)
-        tk.Label(titlebox, text="Settings", bg=BG, fg=FG,
-                 font=("Segoe UI", 32, "bold")).pack(anchor="w")
-        tk.Label(titlebox, text="Make every detail feel like yours.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=(5, 0))
+        tk.Label(titlebox, text="Make it yours.", bg=BG, fg=FG,
+                 font=("Segoe UI", 36, "bold")).pack(anchor="w")
+        tk.Label(titlebox, text="A louder, brighter home for your music.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 12)).pack(anchor="w", pady=(5, 0))
         close = tk.Label(header, text="✕", bg=PANEL, fg=MUTED,
                          font=("Segoe UI", 12, "bold"), padx=13, pady=9, cursor="hand2")
         close.pack(side="right", anchor="n")
@@ -1213,23 +1291,26 @@ class App:
 
         def section(text):
             tk.Label(content, text=text, bg=BG, fg=ACCENT,
-                     font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(9, 11))
+                     font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 12))
         def card(title, desc):
-            box = tk.Frame(content, bg=PANEL, padx=18, pady=16,
-                           highlightthickness=1, highlightbackground=FIELD)
-            box.pack(fill="x", pady=(0, 14))
+            box = tk.Frame(content, bg=PANEL, padx=22, pady=19,
+                           highlightthickness=1, highlightbackground=SEL)
+            box.pack(fill="x", pady=(0, 16))
             tk.Label(box, text=title, bg=PANEL, fg=FG,
-                     font=("Segoe UI", 13, "bold")).pack(anchor="w")
+                     font=("Segoe UI", 15, "bold")).pack(anchor="w")
             tk.Label(box, text=desc, bg=PANEL, fg=MUTED,
-                     font=("Segoe UI", 9), wraplength=590,
-                     justify="left").pack(anchor="w", pady=(3, 12))
+                     font=("Segoe UI", 10), wraplength=650,
+                     justify="left").pack(anchor="w", pady=(4, 14))
             return box
 
         section("01   /   VISUAL IDENTITY")
         themes = [
-            ("cyber", "CYBER", "#72f2dc"), ("midnight", "MIDNIGHT", "#9b9dff"),
-            ("aurora", "AURORA", "#7cf0c5"), ("dark", "GRAPHITE", "#65cbbd"),
-            ("light", "CLOUD", "#477be8"), ("amoled", "AMOLED", "#62e8d0")
+            ("cyber", "VIOLET POP", "#FF54C8"),
+            ("midnight", "AFTER HOURS", "#A98BFF"),
+            ("aurora", "CHROME DREAM", "#63E5FF"),
+            ("dark", "BLACKOUT", "#B8FF5C"),
+            ("light", "MILK GLASS", "#7252D8"),
+            ("amoled", "PURE INK", "#FF7A9D")
         ]
         theme_box = card("Choose your atmosphere",
                          "Pick a palette for your player. Your selection is saved with your settings.")
@@ -1257,12 +1338,12 @@ class App:
         set_theme(theme_v.get() if theme_v.get() in theme_buttons else "cyber")
 
         section("02   /   ENVIRONMENT")
-        wallpaper_box = card("Wallpaper mood",
-                             "Choose the atmosphere behind your listening experience.")
-        wallpapers = [("default", "Original"), ("ocean", "Deep ocean"),
-                      ("purple", "Violet haze"), ("forest", "Forest"),
-                      ("rose", "Rose dusk"), ("slate", "Slate"),
-                      ("nebula", "Nebula"), ("ember", "Ember")]
+        wallpaper_box = card("Your own wallpaper",
+                             "Choose any image you love. It is copied into tune25 and shown across the player header.")
+        wallpapers = [("default", "NO IMAGE"), ("ocean", "DEEP OCEAN"),
+                      ("purple", "VIOLET HAZE"), ("forest", "FOREST"),
+                      ("rose", "ROSE DUSK"), ("slate", "SLATE"),
+                      ("nebula", "NEBULA"), ("ember", "EMBER")]
         wall_grid = tk.Frame(wallpaper_box, bg=PANEL)
         wall_grid.pack(fill="x")
         wall_buttons = {}
@@ -1285,7 +1366,7 @@ class App:
         custom_name = tk.Label(custom_row,
                                text=(os.path.basename(custom_wallpaper_v.get())
                                      if custom_wallpaper_v.get() else "No custom image selected"),
-                               bg=PANEL, fg=MUTED, font=("Segoe UI", 9),
+                               bg=PANEL, fg=MUTED, font=("Segoe UI", 10, "bold"),
                                anchor="w")
         custom_name.pack(side="left", fill="x", expand=True)
         def choose_wallpaper():
@@ -1341,8 +1422,8 @@ class App:
         accent_row = tk.Frame(accent_box, bg=PANEL)
         accent_row.pack(fill="x")
         swatch = tk.Label(accent_row, text="  ●  ACCENT PREVIEW  ",
-                          bg=accent_v.get(), fg="#071014",
-                          font=("Segoe UI", 9, "bold"), padx=10, pady=10)
+                          bg=accent_v.get(), fg="#090611",
+                          font=("Segoe UI", 9, "bold"), padx=12, pady=11)
         swatch.pack(side="left")
         def choose_accent():
             chosen = colorchooser.askcolor(color=accent_v.get(), parent=win,
@@ -1399,15 +1480,17 @@ class App:
                         "accent": accent_v.get()})
             self.core.settings = cfg
             saved = self.core.save()
-            self._apply_appearance_live()
+            wallpaper_ok = self._apply_appearance_live()
             win.destroy()
-            if saved:
-                self.status("Saved instantly — theme, fonts and wallpaper applied. No restart.", 6500)
+            if not saved:
+                self.status("Appearance changed, but settings could not be saved to disk.", 7000)
+            elif not wallpaper_ok and self._wallpaper_error:
+                self.status(self._wallpaper_error, 9000)
             else:
-                self.status("Appearance applied, but tune25 couldn't write settings to disk.", 7000)
-        save = tk.Button(footer, text="SAVE CHANGES  →", command=save_settings,
-                         bg=ACCENT, fg="#071014", activebackground=ACCENT,
-                         activeforeground="#071014", relief="flat", bd=0,
+                self.status("Saved instantly — new look and wallpaper applied.", 6500)
+        save = tk.Button(footer, text="SAVE INSTANTLY  ✦", command=save_settings,
+                         bg=ACCENT, fg="#090611", activebackground=ACCENT,
+                         activeforeground="#090611", relief="flat", bd=0,
                          cursor="hand2", font=("Segoe UI", 9, "bold"),
                          padx=19, pady=11)
         save.pack(side="right")
@@ -1420,9 +1503,9 @@ class App:
 
     def _button(self, parent, text, command, bg, width=None, anchor="center"):
         tk = self.tk
-        b = tk.Label(parent, text=text, bg=bg, fg=FG, font=self.f_norm,
-                     padx=12, pady=8, cursor="hand2", anchor=anchor,
-                     highlightthickness=1, highlightbackground=FIELD,
+        b = tk.Label(parent, text=text, bg=bg, fg=FG, font=self.f_bold,
+                     padx=15, pady=10, cursor="hand2", anchor=anchor,
+                     highlightthickness=1, highlightbackground=SEL,
                      highlightcolor=ACCENT)
         if width:
             b.configure(width=width)
@@ -1443,16 +1526,16 @@ class App:
             self.sc = 1.0
         px = self._px
         root.title(APP_NAME)
-        root.geometry("%dx%d" % (px(1240), px(790)))
-        root.minsize(px(940), px(620))
+        root.geometry("%dx%d" % (px(1360), px(860)))
+        root.minsize(px(1020), px(660))
         root.configure(bg=BG)
 
         fam = self._font_family
         fs = self._font_size
         self.f_norm = tkfont.Font(family=fam, size=fs)
         self.f_bold = tkfont.Font(family=fam, size=fs, weight="bold")
-        self.f_title = tkfont.Font(family=fam, size=fs + 9, weight="bold")
-        self.f_big = tkfont.Font(family=fam, size=fs + 17, weight="bold")
+        self.f_title = tkfont.Font(family=fam, size=fs + 11, weight="bold")
+        self.f_big = tkfont.Font(family=fam, size=fs + 20, weight="bold")
         self.f_small = tkfont.Font(family=fam, size=max(8, fs - 1))
 
         root.grid_rowconfigure(0, weight=1)
@@ -1461,10 +1544,10 @@ class App:
         root.grid_columnconfigure(3, weight=0)
 
         # sidebar
-        side = tk.Frame(root, bg=SIDE, width=px(232))
+        side = tk.Frame(root, bg=SIDE, width=px(252))
         side.grid(row=0, column=0, sticky="ns")
         side.pack_propagate(False)
-        side.configure(highlightthickness=1, highlightbackground="#17232e")
+        side.configure(highlightthickness=1, highlightbackground="#4B2858")
         brand = tk.Frame(side, bg=SIDE)
         brand.pack(fill="x", padx=18, pady=(22, 20))
         tk.Label(brand, text="◈", bg=SIDE, fg=ACCENT,
@@ -1503,44 +1586,48 @@ class App:
         self.nav.bind("<space>", self._key_space)
 
         # main area
-        main = tk.Frame(root, bg=PANEL)
+        main = tk.Frame(root, bg=BG)
         main.grid(row=0, column=1, sticky="nsew")
         main.grid_rowconfigure(1, weight=1)
         main.grid_columnconfigure(0, weight=1)
 
-        head = tk.Frame(main, bg=PANEL)
-        head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=28, pady=(28, 18))
-        titles = tk.Frame(head, bg=PANEL)
+        head = tk.Frame(main, bg=BG, height=154)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=20, pady=(14, 12))
+        head.grid_propagate(False)
+        self.wallpaper_banner = tk.Canvas(head, bg=BG, highlightthickness=0, bd=0)
+        self.wallpaper_banner.place(x=0, y=0, relwidth=1, relheight=1)
+        self.wallpaper_banner.lower()
+        titles = tk.Frame(head, bg=BG)
         titles.pack(side="left")
         self.title_var = tk.StringVar()
         self.sub_var = tk.StringVar()
-        tk.Label(titles, textvariable=self.title_var, bg=PANEL, fg=FG,
+        tk.Label(titles, textvariable=self.title_var, bg=BG, fg=FG,
                  font=self.f_big, anchor="w").pack(anchor="w")
-        tk.Label(titles, textvariable=self.sub_var, bg=PANEL, fg=MUTED,
-                 font=self.f_small, anchor="w").pack(anchor="w", pady=(5, 0))
+        tk.Label(titles, textvariable=self.sub_var, bg=BG, fg=MUTED,
+                 font=self.f_small, anchor="w").pack(anchor="w", pady=(6, 0))
         self.search_var = tk.StringVar()
         self.search = tk.Entry(head, textvariable=self.search_var, bg=FIELD, fg=FG,
                                insertbackground=FG, relief="flat",
                                font=self.f_norm, width=30)
         self.search.pack(side="right", ipady=9, ipadx=8)
-        tk.Label(head, text="Search", bg=PANEL, fg=MUTED, font=self.f_small
-                 ).pack(side="right", padx=8)
+        tk.Label(head, text="FIND A TRACK", bg=BG, fg=ACCENT, font=self.f_small
+                 ).pack(side="right", padx=10)
         self.search_var.trace_add("write", self._on_search)
 
         # Library actions sit above the song-list panel, beside the heading.
-        actions = tk.Frame(head, bg=PANEL)
+        actions = tk.Frame(head, bg=BG)
         actions.pack(side="bottom", anchor="w", fill="x", pady=(10, 0))
-        self._button(actions, "Undo last deletion", self.undo_deletion, PANEL,
+        self._button(actions, "↶  UNDO", self.undo_deletion, BG,
                      anchor="center").pack(side="left", padx=(0, 8))
-        self._button(actions, "Delete all songs", self.delete_all_songs, PANEL,
+        self._button(actions, "DELETE ALL", self.delete_all_songs, BG,
                      anchor="center").pack(side="left")
-        self._button(actions, "Delete duplicates", self.delete_duplicate_songs, PANEL,
+        self._button(actions, "CLEAN DUPLICATES", self.delete_duplicate_songs, BG,
                      anchor="center").pack(side="right")
 
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, borderwidth=0, rowheight=px(48), font=self.f_norm, relief="flat")
+                     foreground=FG, borderwidth=0, rowheight=px(54), font=self.f_norm, relief="flat")
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
         st.configure("Treeview.Heading", background=FIELD, foreground=MUTED,
@@ -1562,8 +1649,8 @@ class App:
             self.tree.column(col, width=px(width), anchor=anchor, stretch=stretch)
         self.tree.tag_configure("hover", background=HOVER)
         self.tree.tag_configure("playing", foreground=ACCENT)
-        self.tree.tag_configure("heart_hover", foreground="#d9dfe5")
-        self.tree.tag_configure("heart_liked", foreground="#ff405d")
+        self.tree.tag_configure("heart_hover", foreground="#EED7F4")
+        self.tree.tag_configure("heart_liked", foreground="#FF6B9D")
         sb = ttk.Scrollbar(main, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=1, column=0, sticky="nsew", padx=(22, 0), pady=(0, 14))
@@ -1581,12 +1668,12 @@ class App:
             self.tree.bind("<Control-Button-1>", self._popup)
 
         self.status_var = tk.StringVar()
-        tk.Label(main, textvariable=self.status_var, bg=PANEL, fg=MUTED,
+        tk.Label(main, textvariable=self.status_var, bg=BG, fg=MUTED,
                  font=self.f_small, anchor="w").grid(
             row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=6)
 
         # Built-in lyrics panel: hidden until the microphone icon is clicked.
-        self._lyrics_panel_width = px(300)
+        self._lyrics_panel_width = px(340)
         self.lyrics_sash = tk.Frame(root, bg=FIELD, width=px(6), cursor="sb_h_double_arrow")
         self.lyrics_sash.grid_propagate(False)
         self.lyrics_sash.bind("<Button-1>", self._start_lyrics_resize)
@@ -1616,7 +1703,7 @@ class App:
                                 font=self.f_title, cursor="hand2")
         close_lyrics.pack(side="right")
         close_lyrics.bind("<Button-1>", lambda e: self.close_lyrics())
-        self.lyrics_cover = tk.Canvas(self.lyrics_panel, width=156, height=156,
+        self.lyrics_cover = tk.Canvas(self.lyrics_panel, width=170, height=170,
                                       bg=PANEL, highlightthickness=1,
                                       highlightbackground=FIELD, bd=0)
         self.lyrics_cover.grid(row=1, column=0, padx=12, pady=(2, 8))
@@ -1650,7 +1737,7 @@ class App:
         self.lyrics_text.configure(yscrollcommand=lyric_scroll.set)
         lyric_scroll.pack(side="right", fill="y")
         self.lyrics_text.pack(side="left", fill="both", expand=True)
-        self.lyrics_text.tag_configure("current", foreground=ACCENT, background="#1c3438")
+        self.lyrics_text.tag_configure("current", foreground=ACCENT, background="#352044")
         self.lyrics_text.tag_configure("normal", foreground=FG, justify="center")
         self.lyrics_text.tag_configure("muted", foreground=MUTED, justify="center")
         self.lyrics_sash.grid_remove()
@@ -1662,7 +1749,7 @@ class App:
         self._lyrics_request = 0
 
         # bottom player bar
-        bar = tk.Frame(root, bg=BAR, height=px(108), highlightthickness=1, highlightbackground="#1b2935")
+        bar = tk.Frame(root, bg=BAR, height=px(120), highlightthickness=1, highlightbackground="#4B2858")
         bar.grid(row=1, column=0, columnspan=3, sticky="ew")
         bar.grid_propagate(False)
         bar.grid_columnconfigure(1, weight=1)
@@ -1671,7 +1758,7 @@ class App:
         left = tk.Frame(bar, bg=BAR, width=px(330))
         left.grid(row=0, column=0, sticky="nsw", padx=16)
         left.pack_propagate(False)
-        self.art_size = px(68)
+        self.art_size = px(76)
         self.art = tk.Canvas(left, width=self.art_size, height=self.art_size, bg=BAR,
                              highlightthickness=0)
         self.art.pack(side="left")
@@ -2198,7 +2285,7 @@ class App:
                         ("fl[]", "creator"), ("fl[]", "licenseurl"),
                     ]
                     url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params)
-                    req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.2"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.2.2"})
                     with urllib.request.urlopen(req, timeout=20) as response:
                         data = json.loads(response.read().decode("utf-8", errors="replace"))
                     docs = data.get("response", {}).get("docs", [])
