@@ -1886,7 +1886,10 @@ class App:
             title_text = m["title"]
             streams = self._song_stream_count(m)
             # Clean album artwork; show the #1 marker beside the song title instead.
-            badge = "#1" if streams is not None else "—"
+            rarity = self._song_rarity(streams)
+            rarity_dot = {"LEGENDARY": "🟡", "EPIC": "🟣", "RARE": "🩷",
+                          "COOL": "🔵", "COMMON": "🟢"}.get(rarity, "")
+            badge = (rarity_dot + " #1") if streams is not None else "—"
             cover = self._cover_photo(p, self._px(54))
             if cover is None:
                 cover = self._generated_cover(title_text, self._px(54))
@@ -2072,9 +2075,8 @@ class App:
         streams = self._song_stream_count(meta)
         return (["#1", self._song_rarity(streams)] if streams is not None else [])
 
-    @classmethod
-    def _has_number_one_badge(cls, meta):
-        return True
+    def _has_number_one_badge(self, meta):
+        return self._song_stream_count(meta) is not None
 
     def _cover_photo(self, path, size):
         if not path or not os.path.isfile(path):
