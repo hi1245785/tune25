@@ -33,8 +33,8 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_COMMIT = "cec6815450b956912bc9269e9421c10a11463acc"
-UPDATE_API = "https://api.github.com/repos/hi1245785/tune25/commits/main"
+APP_VERSION = "1.0.1"
+UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Music", "tune25")
@@ -841,13 +841,12 @@ class App:
             error = None
             try:
                 req = urllib.request.Request(
-                    UPDATE_API, headers={"User-Agent": "tune25-updater", "Accept": "application/vnd.github+json"}
+                    UPDATE_VERSION_URL, headers={"User-Agent": "tune25-updater"}
                 )
                 with urllib.request.urlopen(req, timeout=12) as response:
-                    latest = json.loads(response.read().decode("utf-8"))
-                latest_sha = latest.get("sha", "")
-                if latest_sha and latest_sha != APP_COMMIT:
-                    result = latest_sha
+                    latest_version = response.read().decode("utf-8").strip()
+                if latest_version and latest_version != APP_VERSION:
+                    result = latest_version
             except Exception as exc:
                 error = str(exc)
 
