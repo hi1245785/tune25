@@ -1873,7 +1873,17 @@ class App:
             title_text = m["title"]
             badges = self._song_badges(m)
             if badges:
-                title_text = "  ".join("▰ " + badge + " ▰" for badge in badges) + "  " + title_text
+                streams = m.get("stream_count", m.get("total_streams", m.get("streams", 0)))
+                try:
+                    streams = max(0, int(streams or 0))
+                except (TypeError, ValueError):
+                    streams = 0
+                pill = "🟨#1🟨" if streams >= 10_000_000 else (
+                    "🟪#1🟪" if streams >= 100_000 else (
+                    "🟦#1🟦" if streams >= 10_000 else "🟩#1🟩"))
+                tier = badges[-1] if badges[-1] != "#1" else ""
+                title_text = (pill + ("  " + tier if tier else "") + "  " + title_text)
+
             cover = self._cover_photo(p, self._px(38))
             if cover is None:
                 cover = self._generated_cover(title_text, self._px(38))
