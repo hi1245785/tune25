@@ -1275,7 +1275,6 @@ class App:
         canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
-        wallpaper_v = tk.StringVar(value="custom" if cfg.get("custom_wallpaper") else "default")
         custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
@@ -1302,27 +1301,8 @@ class App:
         section("02   /   ENVIRONMENT")
         wallpaper_box = card("Your own wallpaper",
                              "Your image fills the app background without a dim layer, colour tint, theme overlay, or decorative text.")
-        wallpapers = [("default", "NO IMAGE"), ("ocean", "DEEP OCEAN"),
-                      ("purple", "VIOLET HAZE"), ("forest", "FOREST"),
-                      ("rose", "ROSE DUSK"), ("slate", "SLATE"),
-                      ("nebula", "NEBULA"), ("ember", "EMBER")]
-        wall_grid = tk.Frame(wallpaper_box, bg=PANEL)
-        wall_grid.pack(fill="x")
-        wall_buttons = {}
-        def set_wallpaper(name):
-            wallpaper_v.set(name)
-            for key, btn in wall_buttons.items():
-                btn.configure(bg=SEL if key == name else FIELD,
-                              fg=FG if key == name else MUTED)
-        for i, (key, label) in enumerate(wallpapers):
-            btn = tk.Button(wall_grid, text=label, command=lambda k=key: set_wallpaper(k),
-                            bg=FIELD, fg=MUTED, activebackground=SEL,
-                            activeforeground=FG, relief="flat", bd=0,
-                            cursor="hand2", font=("Segoe UI", 9), padx=7, pady=9)
-            btn.grid(row=i//4, column=i%4, sticky="ew", padx=3, pady=3)
-            wall_grid.grid_columnconfigure(i%4, weight=1)
-            wall_buttons[key] = btn
-        set_wallpaper(wallpaper_v.get() if wallpaper_v.get() in wall_buttons else "default")
+        tk.Label(wallpaper_box, text="Choose one image for the full-window background.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(0, 10))
         custom_row = tk.Frame(wallpaper_box, bg=PANEL)
         custom_row.pack(fill="x", pady=(12, 0))
         custom_name = tk.Label(custom_row,
@@ -1340,7 +1320,6 @@ class App:
             )
             if path:
                 custom_wallpaper_v.set(path)
-                wallpaper_v.set("custom")
                 custom_name.configure(text=os.path.basename(path), fg=ACCENT)
         def clear_wallpaper():
             custom_wallpaper_v.set("")
@@ -1879,10 +1858,10 @@ class App:
                 except (TypeError, ValueError):
                     streams = 0
                 if self._has_number_one_badge(m):
-                    pill = "🟨 #1 🟨" if streams >= 10_000_000 else (
-                        "🩷 #1 🩷" if streams >= 1_000_000 else (
-                        "🟪 #1 🟪" if streams >= 100_000 else (
-                        "🟦 #1 🟦" if streams >= 10_000 else "🟩 #1 🟩")))
+                    pill = "🟡 ⟮#1⟯" if streams >= 10_000_000 else (
+                        "🩷 ⟮#1⟯" if streams >= 1_000_000 else (
+                        "🟣 ⟮#1⟯" if streams >= 100_000 else (
+                        "🔵 ⟮#1⟯" if streams >= 10_000 else "🟢 ⟮#1⟯")))
                     title_text = pill + "  " + title_text
                 else:
                     title_text = badges[-1] + "  " + title_text
