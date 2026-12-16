@@ -1880,8 +1880,9 @@ class App:
                     streams = 0
                 if self._has_number_one_badge(m):
                     pill = "🟨 #1 🟨" if streams >= 10_000_000 else (
+                        "🩷 #1 🩷" if streams >= 1_000_000 else (
                         "🟪 #1 🟪" if streams >= 100_000 else (
-                        "🟦 #1 🟦" if streams >= 10_000 else "🟩 #1 🟩"))
+                        "🟦 #1 🟦" if streams >= 10_000 else "🟩 #1 🟩")))
                     title_text = pill + "  " + title_text
                 else:
                     title_text = badges[-1] + "  " + title_text
