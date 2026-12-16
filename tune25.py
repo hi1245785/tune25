@@ -22,6 +22,8 @@ import json
 import os
 import queue
 import random
+import subprocess
+import tempfile
 import re
 import sys
 import threading
@@ -31,6 +33,9 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
+APP_COMMIT = "cec6815450b956912bc9269e9421c10a11463acc"
+UPDATE_API = "https://api.github.com/repos/hi1245785/tune25/commits/main"
+UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Music", "tune25")
 AUDIO_EXT = (".mp3", ".ogg", ".wav", ".flac")
@@ -821,8 +826,93 @@ class App:
         self._refresh_nav()
         self._refresh_list()
         self._refresh_buttons()
+        self.root.after(1800, lambda: self.check_for_updates(automatic=True))
         if not self.core.library:
             self.status("Welcome! Click “Add folder” to load your music.", 20000)
+
+    def check_for_updates(self, automatic=False):
+        """Check the official GitHub branch for a newer tune25 commit."""
+        if getattr(self, "_update_checking", False):
+            return
+        self._update_checking = True
+
+        def worker():
+            result = None
+            error = None
+            try:
+                req = urllib.request.Request(
+                    UPDATE_API, headers={"User-Agent": "tune25-updater", "Accept": "application/vnd.github+json"}
+                )
+                with urllib.request.urlopen(req, timeout=12) as response:
+                    latest = json.loads(response.read().decode("utf-8"))
+                latest_sha = latest.get("sha", "")
+                if latest_sha and latest_sha != APP_COMMIT:
+                    result = latest_sha
+            except Exception as exc:
+                error = str(exc)
+
+            def finish():
+                self._update_checking = False
+                if result:
+                    self._available_update = result
+                    if self.mb.askyesno(
+                        "Update available",
+                        "A newer version of tune25 is available.\n\nUpdate now? Your library and settings will be kept.",
+                        parent=self.root,
+                    ):
+                        self.install_update()
+                elif not automatic:
+                    if error:
+                        self.mb.showerror("Update check failed", "Couldn't check for updates.\n" + error, parent=self.root)
+                    else:
+                        self.mb.showinfo("tune25 is up to date", "You're already using the latest version.", parent=self.root)
+            try:
+                self.root.after(0, finish)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def install_update(self):
+        """Stage a verified source download, then replace the script after exit."""
+        if sys.platform != "win32":
+            self.mb.showinfo("Update", "The automatic updater is currently configured for Windows.", parent=self.root)
+            return
+        app_dir = os.path.dirname(os.path.abspath(__file__))
+        launcher = os.path.join(app_dir, "run_tune25.bat")
+        if not os.path.isfile(launcher):
+            self.mb.showerror("Update failed", "Couldn't find run_tune25.bat beside tune25.py.", parent=self.root)
+            return
+        helper = os.path.join(tempfile.gettempdir(), "tune25_update.bat")
+        pid = os.getpid()
+        # The helper waits for this app to exit, downloads to a temporary file,
+        # keeps a backup, swaps the script, and relaunches the normal launcher.
+        raw = UPDATE_RAW
+        script_path = os.path.join(app_dir, "tune25.py")
+        helper_text = (
+            "@echo off\r\n"
+            "setlocal\r\n"
+            f'set "APP_PID={pid}"\r\n'
+            f'set "APP_DIR={app_dir}"\r\n'
+            f'set "SCRIPT={script_path}"\r\n'
+            f'set "LAUNCHER={launcher}"\r\n'
+            'set "NEW=%TEMP%\\tune25_new.py"\r\n'
+            'set "BACKUP=%APP_DIR%\\tune25_previous.py"\r\n'
+            ':waitloop\r\n'
+            'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL\r\n'
+            'if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto waitloop)\r\n'
+            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded file is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
+            'del "%~f0"\r\n'
+        )
+        try:
+            with open(helper, "w", encoding="utf-8") as file:
+                file.write(helper_text)
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            subprocess.Popen(["cmd.exe", "/c", helper], creationflags=flags, close_fds=True)
+            self.status("Installing update… tune25 will reopen automatically.", 10000)
+            self._close()
+        except Exception as exc:
+            self.mb.showerror("Update failed", str(exc), parent=self.root)
 
     def _load_appearance_settings(self):
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
@@ -970,6 +1060,8 @@ class App:
         self._button(side, "Delete all songs", self.delete_all_songs, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=1)
+        self._button(side, "↻  Check for updates", self.check_for_updates, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "⚙  Settings", self.open_settings, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=(1, 10))
