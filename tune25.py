@@ -1077,6 +1077,11 @@ class App:
             canvas.delete("all")
             canvas.configure(bg=BG)
         if not path:
+            if sys.platform == "win32":
+                try:
+                    self.root.wm_attributes("-transparentcolor", "")
+                except Exception:
+                    pass
             return True
         if not os.path.isfile(path):
             self._wallpaper_error = "The saved wallpaper file can't be found."
@@ -1100,12 +1105,25 @@ class App:
                     self._wallpaper_source = self.tk.PhotoImage(file=native_path)
                 self._wallpaper_backend = "tk"
             self._render_wallpaper_image()
+            # On Windows, let BG-coloured Tk frames show the image canvas behind
+            # them. This makes the wallpaper visible through the app's dark base
+            # surfaces while keeping coloured cards and controls opaque.
+            if sys.platform == "win32":
+                try:
+                    self.root.wm_attributes("-transparentcolor", BG)
+                except Exception:
+                    pass
             return True
         except Exception as exc:
             self._wallpaper_source = None
             self._wallpaper_photo = None
             self._wallpaper_photos = {}
             self._wallpaper_error = "Wallpaper could not be opened: %s" % shorten(exc, 115)
+            if sys.platform == "win32":
+                try:
+                    self.root.wm_attributes("-transparentcolor", "")
+                except Exception:
+                    pass
             for canvas in canvases:
                 canvas.delete("all")
                 canvas.configure(bg=BG)
