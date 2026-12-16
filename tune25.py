@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -966,6 +966,8 @@ class App:
 
             def finish():
                 self._update_checking = False
+                if latest_version:
+                    self._latest_update_version = latest_version
                 available = bool(latest_version and latest_version != APP_VERSION)
                 if error:
                     if not automatic:
@@ -1001,6 +1003,7 @@ class App:
         cache_tag = str(int(time.time()))
         raw = UPDATE_RAW + "?t=" + cache_tag
         launcher_raw = UPDATE_LAUNCHER + "?t=" + cache_tag
+        expected_version = getattr(self, "_latest_update_version", APP_VERSION)
         script_path = os.path.join(app_dir, "tune25.py")
         launcher_backup = os.path.join(app_dir, "run_tune25_previous.bat")
         helper_text = (
@@ -1017,7 +1020,7 @@ class App:
             ':waitloop\r\n'
             'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL\r\n'
             'if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto waitloop)\r\n'
-            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded app file is unexpectedly small\' }}; if (-not (Select-String -Path \'%NEW%\' -Pattern \'APP_VERSION = \"1.3.4\"\' -Quiet)) {{ throw \'Downloaded app version did not match 1.3.4\' }}; Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{launcher_raw}\' -OutFile \'%NEW_LAUNCHER%\'; if ((Get-Item \'%NEW_LAUNCHER%\').Length -lt 100) {{ throw \'Downloaded launcher is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Copy-Item -Force \'%LAUNCHER%\' \'%LAUNCHER_BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Move-Item -Force \'%NEW_LAUNCHER%\' \'%LAUNCHER%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
+            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded app file is unexpectedly small\' }}; if (-not (Select-String -Path \'%NEW%\' -Pattern \'APP_VERSION = \"{expected_version}\"\' -Quiet)) {{ throw \'Downloaded app version did not match {expected_version}\' }}; Invoke-WebRequest -UseBasicParsing -Headers @{{\'Cache-Control\'=\'no-cache\'}} -Uri \'{launcher_raw}\' -OutFile \'%NEW_LAUNCHER%\'; if ((Get-Item \'%NEW_LAUNCHER%\').Length -lt 100) {{ throw \'Downloaded launcher is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Copy-Item -Force \'%LAUNCHER%\' \'%LAUNCHER_BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Move-Item -Force \'%NEW_LAUNCHER%\' \'%LAUNCHER%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
             'del "%~f0"\r\n'
         )
         try:
