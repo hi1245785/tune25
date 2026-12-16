@@ -1,0 +1,21 @@
+name: Python syntax check
+on:
+  push:
+    paths:
+      - 'tune25.py'
+      - 'cloud_sync.py'
+      - '.github/workflows/python-syntax.yml'
+  pull_request:
+    paths:
+      - 'tune25.py'
+      - 'cloud_sync.py'
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Python files
+        run: python -m py_compile tune25.py cloud_sync.py
