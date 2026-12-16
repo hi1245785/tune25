@@ -1510,12 +1510,19 @@ class App:
                      highlightcolor=ACCENT)
         if width:
             b.configure(width=width)
+
+        def base_background():
+            try:
+                return parent.cget("bg")
+            except Exception:
+                return bg
+
         b.bind("<Button-1>", lambda e: (b.configure(bg=SEL), command()))
         b.bind("<ButtonRelease-1>", lambda e: b.configure(bg=HOVER))
         b.bind("<Enter>", lambda e: b.configure(bg=HOVER, fg=ACCENT,
                                                  highlightbackground=ACCENT))
-        b.bind("<Leave>", lambda e: b.configure(bg=bg, fg=FG,
-                                                 highlightbackground=FIELD))
+        b.bind("<Leave>", lambda e: b.configure(bg=base_background(), fg=FG,
+                                                 highlightbackground=SEL))
         return b
 
     def _build(self):
