@@ -35,9 +35,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import html
+import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -738,8 +740,9 @@ class Bar:
         self.c.bind("<ButtonRelease-1>", self._up)
 
     def _frac_at(self, x):
+        # Use live widget dimensions so resizing never shifts the click position.
         w = max(1, self.c.winfo_width() - 2 * self.PAD)
-        return min(1.0, max(0.0, (x - self.PAD) / w))
+        return min(1.0, max(0.0, (float(x) - self.PAD) / w))
 
     def _down(self, e):
         self.dragging = True
@@ -771,7 +774,7 @@ class Bar:
     def draw(self):
         c = self.c
         w = c.winfo_width()
-        mid = self.height // 2
+        mid = max(1, c.winfo_height()) // 2
         x = self.PAD + self.frac * max(0, w - 2 * self.PAD)
         c.delete("all")
         # A shared studio-style rail for both playback position and volume.
@@ -862,6 +865,10 @@ class App:
         self._hover = ""
         self._dl_q = queue.Queue()
         self._dl_busy = False
+        self._kworb_streams = {}
+        self._kworb_loaded = False
+        self._kworb_refreshing = False
+        self._kworb_q = queue.Queue()
 
         self.root = tk.Tk()
         self._album_photo_cache = {}
@@ -880,6 +887,8 @@ class App:
         self._apply_wallpaper_image()
         self.root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         self.root.after(100, self._poll_lyrics)
+        self._load_kworb_cache()
+        self._start_kworb_sync()
         self.audio.set_volume(self.core.volume)
         self.vol.set(self.core.volume)
         self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
@@ -1800,14 +1809,15 @@ class App:
         self.seek.c.pack(side="left", fill="x", expand=True)
 
         right = tk.Frame(bar, bg=BAR, width=px(250))
-        right.grid(row=0, column=2, sticky="nse", padx=16)
+        right.grid(row=0, column=2, sticky="nsew", padx=(8, 16))
+        right.grid_columnconfigure(1, weight=1)
         right.pack_propagate(False)
         tk.Label(right, text="◖", bg=BAR, fg=ACCENT,
                  font=(fam, fs + 8, "bold")).pack(side="left", padx=(0, 8))
         self.vol = Bar(right, px(28), on_drag=self._vol_drag,
-                       on_commit=self._vol_commit, width=px(150))
-        self.vol.c.configure(height=px(28), width=px(150))
-        self.vol.c.pack(side="left", padx=(0, 8), pady=(0, 0))
+                       on_commit=self._vol_commit)
+        self.vol.c.configure(height=px(28))
+        self.vol.c.pack(side="left", fill="x", expand=True, padx=(0, 8), pady=(0, 0))
         self.vol_value = tk.Label(right, text="80%", bg=BAR, fg=FG, font=self.f_small, width=4)
         self.vol_value.pack(side="left")
 
@@ -1874,15 +1884,15 @@ class App:
             liked = p in self.core.playlists.get(self.liked_playlist, [])
             heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
             title_text = m["title"]
-            rarity = self._song_rarity(self._song_stream_count(m))
-            # Raster artwork badge: a coloured rounded pill with #1, not emoji text.
-            cover = self._library_badge_photo(p, title_text, self._px(54), rarity)
+            streams = self._song_stream_count(m)
+            # Clean album artwork; show the #1 marker beside the song title instead.
+            badge = "#1" if streams is not None else "—"
+            cover = self._cover_photo(p, self._px(54))
             if cover is None:
-                cover = self._cover_photo(p, self._px(54))
-                if cover is None:
-                    cover = self._generated_cover(title_text, self._px(54))
+                cover = self._generated_cover(title_text, self._px(54))
+            display_title = title_text + ("   " + badge if streams is not None else "")
             self.tree.insert("", "end", iid=str(i), image=cover,
-                             values=(i + 1, title_text, m["artist"], t, heart),
+                             values=(i + 1, display_title, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
             if not hasattr(self, "_library_cover_refs"):
                 self._library_cover_refs = {}
@@ -1948,21 +1958,101 @@ class App:
         self._refresh_list()
 
     @staticmethod
-    def _song_stream_count(meta):
-        """Return the best available stream total, including verified seed data."""
+    def _stream_key(value):
+        value = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+        value = value.casefold().replace("&", " and ")
+        return re.sub(r"[^a-z0-9]+", " ", value).strip()
+
+    def _song_stream_count(self, meta):
+        """Look up lifetime Spotify streams by normalized title AND artist."""
+        title = self._stream_key(meta.get("title", ""))
+        artist = self._stream_key(meta.get("artist", ""))
+        if not title or not artist:
+            return None
+        return self._kworb_streams.get((title, artist))
+
+    def _load_kworb_cache(self):
         try:
-            streams = max(0, int(meta.get("stream_count",
-                          meta.get("total_streams", meta.get("streams", 0))) or 0))
-        except (TypeError, ValueError):
-            streams = 0
-        title = str(meta.get("title", "")).strip().casefold()
-        artist = str(meta.get("artist", "")).strip().casefold()
-        # Spotify lifetime total checked against Kworb on 16 Dec 2026.
-        known = {
-            ("the news", "partynextdoor"): 127_965_854,
-            ("the news", "party next door"): 127_965_854,
-        }
-        return max(streams, known.get((title, artist), 0))
+            cache_path = os.path.join(os.path.dirname(DATA_FILE), "kworb_streams.json")
+            with open(cache_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            if isinstance(payload, dict):
+                self._kworb_streams = {
+                    tuple(k.split("|", 1)): int(v)
+                    for k, v in payload.get("tracks", {}).items()
+                    if "|" in k and str(v).isdigit()
+                }
+                self._kworb_loaded = bool(self._kworb_streams)
+                if self._kworb_loaded:
+                    self._refresh_list()
+        except Exception:
+            pass
+
+    def _start_kworb_sync(self):
+        if self._kworb_refreshing:
+            return
+        self._kworb_refreshing = True
+        def worker():
+            try:
+                request = urllib.request.Request(
+                    "https://kworb.net/spotify/songs.html",
+                    headers={"User-Agent": "tune25/1.3.5 (music library stream lookup)",
+                             "Cache-Control": "no-cache"})
+                with urllib.request.urlopen(request, timeout=35) as response:
+                    page = response.read().decode("utf-8", "replace")
+                tracks = {}
+                for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.I | re.S):
+                    cells = re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)
+                    if len(cells) < 2:
+                        continue
+                    def clean(raw):
+                        return html.unescape(re.sub(r"<[^>]+>", " ", raw)).replace("\xa0", " ").strip()
+                    artist_title = re.sub(r"\s+", " ", clean(cells[0]))
+                    stream_text = re.sub(r"[^0-9]", "", clean(cells[1]))
+                    if " - " not in artist_title or not stream_text:
+                        continue
+                    artist, title = artist_title.split(" - ", 1)
+                    key = (self._stream_key(title), self._stream_key(artist))
+                    if all(key):
+                        tracks[key] = int(stream_text)
+                if not tracks:
+                    raise ValueError("Kworb returned no readable track rows")
+                self._kworb_q.put(("ok", tracks))
+            except Exception as exc:
+                self._kworb_q.put(("error", str(exc)))
+        threading.Thread(target=worker, name="tune25-kworb", daemon=True).start()
+
+    def _poll_kworb(self):
+        try:
+            while True:
+                status, payload = self._kworb_q.get_nowait()
+                self._kworb_refreshing = False
+                if status == "ok":
+                    self._kworb_streams = payload
+                    self._kworb_loaded = True
+                    try:
+                        cache_path = os.path.join(os.path.dirname(DATA_FILE), "kworb_streams.json")
+                        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                        temp = cache_path + ".tmp"
+                        with open(temp, "w", encoding="utf-8") as f:
+                            json.dump({"updated": int(time.time()),
+                                       "tracks": {a + "|" + t: n for (t, a), n in payload.items()}},
+                                      f, ensure_ascii=False)
+                        os.replace(temp, cache_path)
+                    except Exception:
+                        pass
+                    self._refresh_list()
+                    self.status("Kworb Spotify stream totals updated · %d tracks indexed" % len(payload), 9000)
+                else:
+                    self.status("Couldn't refresh Kworb stream data; using saved results. " + shorten(payload, 90), 9000)
+        except queue.Empty:
+            pass
+        finally:
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(1000, self._poll_kworb)
+            except Exception:
+                pass
 
     @staticmethod
     def _song_rarity(streams):
@@ -2961,6 +3051,7 @@ class App:
     # ---- run / close -------------------------------------------------------------
     def run(self):
         self.root.after(250, self._tick)
+        self.root.after(500, self._poll_kworb)
         self.root.mainloop()
 
     def _close(self):
