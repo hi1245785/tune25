@@ -37,9 +37,10 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
+UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Music", "tune25")
 AUDIO_EXT = (".mp3", ".ogg", ".wav", ".flac")
@@ -977,7 +978,9 @@ class App:
         # The helper waits for this app to exit, downloads to a temporary file,
         # keeps a backup, swaps the script, and relaunches the normal launcher.
         raw = UPDATE_RAW
+        launcher_raw = UPDATE_LAUNCHER
         script_path = os.path.join(app_dir, "tune25.py")
+        launcher_backup = os.path.join(app_dir, "run_tune25_previous.bat")
         helper_text = (
             "@echo off\r\n"
             "setlocal\r\n"
@@ -985,12 +988,14 @@ class App:
             f'set "APP_DIR={app_dir}"\r\n'
             f'set "SCRIPT={script_path}"\r\n'
             f'set "LAUNCHER={launcher}"\r\n'
+            f'set "LAUNCHER_BACKUP={launcher_backup}"\r\n'
             'set "NEW=%TEMP%\\tune25_new.py"\r\n'
+            'set "NEW_LAUNCHER=%TEMP%\\tune25_new.bat"\r\n'
             'set "BACKUP=%APP_DIR%\\tune25_previous.py"\r\n'
             ':waitloop\r\n'
             'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL\r\n'
             'if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto waitloop)\r\n'
-            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded file is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
+            f'powershell -NoProfile -ExecutionPolicy Bypass -Command "try {{ Invoke-WebRequest -UseBasicParsing -Uri \'{raw}\' -OutFile \'%NEW%\'; if ((Get-Item \'%NEW%\').Length -lt 20000) {{ throw \'Downloaded app file is unexpectedly small\' }}; Invoke-WebRequest -UseBasicParsing -Uri \'{launcher_raw}\' -OutFile \'%NEW_LAUNCHER%\'; if ((Get-Item \'%NEW_LAUNCHER%\').Length -lt 100) {{ throw \'Downloaded launcher is unexpectedly small\' }}; Copy-Item -Force \'%SCRIPT%\' \'%BACKUP%\'; Copy-Item -Force \'%LAUNCHER%\' \'%LAUNCHER_BACKUP%\'; Move-Item -Force \'%NEW%\' \'%SCRIPT%\'; Move-Item -Force \'%NEW_LAUNCHER%\' \'%LAUNCHER%\'; Start-Process \'%LAUNCHER%\' -WorkingDirectory \'%APP_DIR%\' }} catch {{ Write-Host $_; pause }}"\r\n'
             'del "%~f0"\r\n'
         )
         try:
@@ -1790,8 +1795,9 @@ class App:
             liked = p in self.core.playlists.get(self.liked_playlist, [])
             heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
             title_text = m["title"]
-            if self._has_number_one_badge(m):
-                title_text = "🏆 #1  " + title_text
+            badges = self._song_badges(m)
+            if badges:
+                title_text = "  ".join("[" + badge + "]" for badge in badges) + "  " + title_text
             self.tree.insert("", "end", iid=str(i),
                              values=(i + 1, title_text, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
@@ -1856,12 +1862,29 @@ class App:
         self._refresh_list()
 
     @staticmethod
-    def _has_number_one_badge(meta):
+    def _song_badges(meta):
+        badges = []
         for key in ("number_one", "is_number_one", "is_no1", "no1", "is_first_added"):
             if meta.get(key) is True:
-                return True
+                badges.append("#1")
+                break
         value = str(meta.get("achievement", "")).strip().casefold()
-        return value in {"#1", "1", "number one", "number_one", "no. 1"}
+        if not badges and value in {"#1", "1", "number one", "number_one", "no. 1"}:
+            badges.append("#1")
+        views = meta.get("view_count", meta.get("youtube_views", 0))
+        try:
+            if int(views or 0) >= 1_000_000:
+                badges.append("LEGENDARY")
+        except (TypeError, ValueError):
+            pass
+        rarity = str(meta.get("rarity", "")).strip().upper()
+        if rarity in {"UNCOMMON", "RARE", "EPIC", "LEGENDARY"} and rarity not in badges:
+            badges.append(rarity)
+        return badges
+
+    @classmethod
+    def _has_number_one_badge(cls, meta):
+        return "#1" in cls._song_badges(meta)
 
     def _cover_photo(self, path, size):
         if not path or not os.path.isfile(path):
@@ -2193,7 +2216,8 @@ class App:
                     message = "%d licensed result(s). Open each licence before using it in a public or commercial project." % len(items)
                     self.root.after(0, lambda: render(items, message))
                 except Exception as exc:
-                    self.root.after(0, lambda: render([], "Search failed: %s" % shorten(exc, 150)))
+                    message = "Search failed: %s" % shorten(exc, 150)
+                    self.root.after(0, lambda msg=message: render([], msg))
             threading.Thread(target=worker, daemon=True).start()
 
         def open_licence():
@@ -2245,7 +2269,8 @@ class App:
                         status_v.set("Added to your tune25 library. Attribution may be required by the licence.")
                     self.root.after(0, completed)
                 except Exception as exc:
-                    self.root.after(0, lambda: status_v.set("Download failed: %s" % shorten(exc, 150)))
+                    message = "Download failed: %s" % shorten(exc, 150)
+                    self.root.after(0, lambda msg=message: status_v.set(msg))
             threading.Thread(target=worker, daemon=True).start()
 
         tk.Button(search_row, text="SEARCH", command=do_search, bg=ACCENT, fg="#071014",
