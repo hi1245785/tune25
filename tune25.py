@@ -2036,7 +2036,7 @@ class App:
                         temp = cache_path + ".tmp"
                         with open(temp, "w", encoding="utf-8") as f:
                             json.dump({"updated": int(time.time()),
-                                       "tracks": {a + "|" + t: n for (t, a), n in payload.items()}},
+                                       "tracks": {t + "|" + a: n for (t, a), n in payload.items()}},
                                       f, ensure_ascii=False)
                         os.replace(temp, cache_path)
                     except Exception:
@@ -2056,6 +2056,8 @@ class App:
 
     @staticmethod
     def _song_rarity(streams):
+        if streams is None:
+            return "UNRANKED"
         if streams >= 10_000_000:
             return "LEGENDARY"
         if streams >= 1_000_000:
