@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -1124,7 +1124,7 @@ class App:
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
         st.configure("Treeview.Heading", background=FIELD, foreground=MUTED,
-                     relief="flat", borderwidth=0, font=self.f_bold, padding=(12, 11)
+                     relief="flat", borderwidth=0, font=self.f_bold, padding=(12, 11))
         st.map("Treeview.Heading", background=[("active", BG)])
         st.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
                      borderwidth=0, arrowcolor=MUTED)
