@@ -14,6 +14,7 @@ create table if not exists public.public_songs (
   audio_path text not null,
   fingerprint text not null unique,
   submitted_by uuid not null references auth.users(id) on delete cascade,
+  is_first_submission boolean not null default true,
   approved boolean not null default true,
   stream_count bigint not null default 0 check (stream_count >= 0),
   created_at timestamptz not null default now()
@@ -129,3 +130,19 @@ to authenticated with check (
   bucket_id = 'tunes-music'
   and (storage.foldername(name))[1] = auth.uid()::text
 );
+
+-- Public read model: aggregate favourites without exposing individual users.
+create or replace view public.tunes_catalogue
+with (security_invoker = false)
+as
+select
+  s.id, s.title, s.artist, s.album, s.cover_url, s.audio_path,
+  s.fingerprint, s.submitted_by, s.is_first_submission,
+  s.stream_count, s.created_at,
+  count(f.user_id)::bigint as favourite_count
+from public.public_songs s
+left join public.song_favourites f on f.song_id = s.id
+where s.approved = true
+group by s.id;
+
+grant select on public.tunes_catalogue to anon, authenticated;
