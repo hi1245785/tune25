@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -1095,11 +1095,13 @@ class App:
 
         # Library actions sit above the song-list panel, beside the heading.
         actions = tk.Frame(head, bg=PANEL)
-        actions.pack(side="bottom", anchor="w", pady=(10, 0))
+        actions.pack(side="bottom", anchor="w", fill="x", pady=(10, 0))
         self._button(actions, "Undo last deletion", self.undo_deletion, PANEL,
                      anchor="center").pack(side="left", padx=(0, 8))
         self._button(actions, "Delete all songs", self.delete_all_songs, PANEL,
                      anchor="center").pack(side="left")
+        self._button(actions, "Delete duplicates", self.delete_duplicate_songs, PANEL,
+                     anchor="center").pack(side="right")
 
         st = ttk.Style(root)
         st.theme_use("clam")
@@ -1529,6 +1531,41 @@ class App:
         self._refresh_nav()
         self._refresh_list()
         self.status("Last deletion undone. Your songs and playlists are restored.", 8000)
+
+    def delete_duplicate_songs(self):
+        if self.view is not None:
+            self.status("Open Library first to delete duplicate songs.")
+            return
+        # Match normalized title + artist metadata; preserve the first library copy.
+        seen = set()
+        duplicates = []
+        for path in self.core.library:
+            info = self.core.info(path)
+            title = " ".join(str(info.get("title", "")).casefold().split())
+            artist = " ".join(str(info.get("artist", "")).casefold().split())
+            if not title:
+                title = os.path.splitext(os.path.basename(path))[0].casefold().strip()
+            key = (title, artist)
+            if key in seen:
+                duplicates.append(path)
+            else:
+                seen.add(key)
+        if not duplicates:
+            self.status("No duplicate songs found.")
+            return
+        if not self.mb.askyesno(
+                APP_NAME,
+                "Delete %d duplicate song entr%s from your library?\\n\\n"
+                "One copy of each matching title and artist will be kept. "
+                "Audio files on your computer will NOT be deleted. "
+                "You can undo this once." %
+                (len(duplicates), "y" if len(duplicates) == 1 else "ies")):
+            return
+        self.core.remove_from_library(duplicates)
+        self._refresh_nav()
+        self._refresh_list()
+        self.status("Removed %d duplicate entr%s. Use Undo last deletion to restore." %
+                    (len(duplicates), "y" if len(duplicates) == 1 else "ies"), 10000)
 
     # ---- library / playlist actions ---------------------------------------
     def _add(self, paths):
