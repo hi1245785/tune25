@@ -1,0 +1,1849 @@
+#!/usr/bin/env python3
+"""
+tune25 - a clean, ad-free music player for the music files on your computer.
+
+Stack: Python + tkinter (the window) + pygame-ce (audio only) + mutagen (song info).
+No browser engine, no background services, no ads, no internet needed.
+
+Supported files: .mp3 .ogg .wav .flac
+
+Shortcuts
+  Space         play / pause
+  Left / Right  back / forward 5 seconds
+  Ctrl+Left/Right   previous / next track
+  Ctrl+Up/Down  volume
+  Ctrl+F        search
+  Ctrl+L        add a song from a direct audio link
+  Delete        remove selected tracks
+  Enter         play selected track
+"""
+import colorsys
+import json
+import os
+import queue
+import random
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+APP_NAME = "tune25"
+DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
+DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Music", "tune25")
+AUDIO_EXT = (".mp3", ".ogg", ".wav", ".flac")
+REPEAT_MODES = ("off", "all", "one")
+MAX_DOWNLOAD = 500 * 1024 * 1024  # 500 MB per file
+CT_EXT = {
+    "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
+    "audio/ogg": ".ogg", "application/ogg": ".ogg",
+    "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav",
+    "audio/flac": ".flac", "audio/x-flac": ".flac",
+}
+
+# colours
+BG = "#090d12"
+PANEL = "#101720"
+SIDE = "#0b1119"
+BAR = "#0b121a"
+FIELD = "#1a2632"
+SEL = "#243746"
+HOVER = "#17232e"
+NAV_SEL = "#183d3a"
+FG = "#f3f7fa"
+MUTED = "#91a0ad"
+ACCENT = "#42dfc2"
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+def fmt_time(sec):
+    sec = int(max(0, sec))
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
+def shorten(text, limit):
+    text = str(text)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _clamp(value, lo, hi, default):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return default
+    if value != value:  # NaN
+        return default
+    return max(lo, min(hi, value))
+
+
+def read_meta(path):
+    """Title / artist / length of a song. Falls back to the file name."""
+    title = os.path.splitext(os.path.basename(path))[0]
+    artist = ""
+    length = 0.0
+    try:
+        import mutagen
+
+        f = mutagen.File(path, easy=True)
+        if f is not None:
+            info = getattr(f, "info", None)
+            if info is not None:
+                length = float(getattr(info, "length", 0) or 0)
+            t = f.get("title")
+            a = f.get("artist")
+            if t and str(t[0]).strip():
+                title = str(t[0]).strip()
+            if a and str(a[0]).strip():
+                artist = str(a[0]).strip()
+    except Exception:
+        pass
+    return {"title": title, "artist": artist, "length": length}
+
+
+def art_color(text):
+    """A stable, pleasant dark colour for a song's cover tile."""
+    h = 0
+    for ch in str(text):
+        h = (h * 31 + ord(ch)) & 0xFFFFFF
+    r, g, b = colorsys.hsv_to_rgb((h % 360) / 360.0, 0.45, 0.55)
+    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+
+# --------------------------------------------------------------------------
+# Lyrics lookup (LRCLIB first, Lyrics.ovh as a plain-text fallback)
+# --------------------------------------------------------------------------
+def _http_json(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.0 (lyrics lookup)"})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8", errors="replace"))
+
+
+def fetch_lyrics(title, artist):
+    """Return (lyrics text, synced LRC or None, source label)."""
+    title = (title or "").strip()
+    artist = (artist or "").strip()
+    if not title:
+        raise ValueError("This song has no title information.")
+    params = urllib.parse.urlencode({"track_name": title, "artist_name": artist})
+    try:
+        data = _http_json("https://lrclib.net/api/get?" + params)
+        if isinstance(data, dict):
+            synced = data.get("syncedLyrics") or ""
+            plain = data.get("plainLyrics") or ""
+            if synced or plain:
+                return (plain or synced), (synced or None), "LRCLIB"
+    except Exception:
+        pass
+    try:
+        query = urllib.parse.urlencode({"q": (artist + " " + title).strip()})
+        results = _http_json("https://lrclib.net/api/search?" + query)
+        if isinstance(results, list):
+            for item in results:
+                synced = item.get("syncedLyrics") or ""
+                plain = item.get("plainLyrics") or ""
+                if synced or plain:
+                    return (plain or synced), (synced or None), "LRCLIB"
+    except Exception:
+        pass
+    if artist:
+        try:
+            path = urllib.parse.quote(artist, safe="") + "/" + urllib.parse.quote(title, safe="")
+            data = _http_json("https://api.lyrics.ovh/v1/" + path)
+            lyrics = data.get("lyrics", "") if isinstance(data, dict) else ""
+            if lyrics.strip():
+                return lyrics.strip(), None, "Lyrics.ovh"
+        except Exception:
+            pass
+    raise LookupError("We couldn't find lyrics for this song.")
+
+
+def parse_lrc(value):
+    lines = []
+    for raw in (value or "").splitlines():
+        stamps = re.findall(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]", raw)
+        lyric = re.sub(r"\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]", "", raw).strip()
+        for mm, ss, frac in stamps:
+            ms = int((frac or "0").ljust(3, "0")[:3])
+            lines.append((int(mm) * 60 + int(ss) + ms / 1000.0, lyric))
+    return sorted(lines)
+
+
+# --------------------------------------------------------------------------
+# Downloading a direct link to an audio file
+# --------------------------------------------------------------------------
+class DownloadError(Exception):
+    pass
+
+
+def check_link(url):
+    """Returns (True, cleaned_url) or (False, message for the user)."""
+    url = (url or "").strip()
+    low = url.lower()
+    if "spotify.com" in low or low.startswith("spotify:"):
+        return False, (
+            "Spotify songs are copy-protected, so tune25 can't download them.\n\n"
+            "Paste a direct link to an audio file instead (ending in .mp3, .ogg, .wav "
+            "or .flac) from a site that allows downloads, such as Jamendo, "
+            "the Internet Archive or Free Music Archive.")
+    parts = urllib.parse.urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False, ("That doesn't look like a web link "
+                       "(it should start with http:// or https://).")
+    return True, url
+
+
+def _filename_from(url, headers):
+    name = ""
+    cd = headers.get("Content-Disposition", "") or ""
+    m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", cd, re.I)
+    if m:
+        name = urllib.parse.unquote(m.group(1))
+    if not name:
+        name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(url).path))
+    name = os.path.basename(name.replace("\\", "/"))
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return name
+
+
+def download_audio(url, dest_dir, on_progress=None, timeout=20):
+    """Download one audio file into dest_dir. Returns the saved path."""
+    ok, url = check_link(url)
+    if not ok:
+        raise DownloadError(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.0"})
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        raise DownloadError("The site answered with error %s." % e.code)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise DownloadError("Couldn't reach that link (%s)." % getattr(e, "reason", e))
+
+    with resp:
+        ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype in ("text/html", "application/xhtml+xml"):
+            raise DownloadError(
+                "That link is a web page, not an audio file.\n"
+                "Right-click the download button on the site and copy the link to the file "
+                "itself (it usually ends in .mp3, .ogg, .wav or .flac).")
+        stem, ext = os.path.splitext(_filename_from(url, resp.headers))
+        ext = ext.lower()
+        if ext not in AUDIO_EXT:
+            ext = CT_EXT.get(ctype, "")
+            if not ext:
+                raise DownloadError("That file isn't mp3, ogg, wav or flac, "
+                                    "so tune25 can't play it.")
+        stem = stem.strip() or "download"
+        try:
+            total = int(resp.headers.get("Content-Length") or 0)
+        except ValueError:
+            total = 0
+        if total > MAX_DOWNLOAD:
+            raise DownloadError("That file is too big (limit 500 MB).")
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+        except OSError as e:
+            raise DownloadError("Couldn't create the folder %s (%s)." % (dest_dir, e))
+
+        final = os.path.join(dest_dir, stem + ext)
+        n = 2
+        while os.path.exists(final):
+            final = os.path.join(dest_dir, "%s (%d)%s" % (stem, n, ext))
+            n += 1
+        part = final + ".part"
+        done = 0
+        try:
+            with open(part, "wb") as f:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    if done > MAX_DOWNLOAD:
+                        raise DownloadError("That file is too big (limit 500 MB).")
+                    f.write(chunk)
+                    if on_progress:
+                        on_progress(done, total)
+            if done == 0:
+                raise DownloadError("The link gave an empty file.")
+            if total > 0 and done < total:
+                raise DownloadError("Download failed: the connection was cut off. "
+                                    "Please try again.")
+            os.replace(part, final)
+        except DownloadError:
+            raise
+        except Exception as e:
+            raise DownloadError("Download failed (%s)." % e)
+        finally:
+            if os.path.exists(part):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+    return final
+
+
+# --------------------------------------------------------------------------
+# Clock: keeps track of the play position (independent of pygame)
+# --------------------------------------------------------------------------
+class Clock:
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.base = 0.0
+        self.t0 = 0.0
+        self.running = False
+
+    def start(self, pos=0.0):
+        self.base = float(pos)
+        self.t0 = self.now()
+        self.running = True
+
+    def pause(self):
+        if self.running:
+            self.base = self.position()
+            self.running = False
+
+    def resume(self):
+        if not self.running:
+            self.t0 = self.now()
+            self.running = True
+
+    def stop(self):
+        self.base = 0.0
+        self.running = False
+
+    def position(self):
+        if self.running:
+            return self.base + (self.now() - self.t0)
+        return self.base
+
+
+# --------------------------------------------------------------------------
+# Core: library, playlists, queue, saving. No window, no audio.
+# --------------------------------------------------------------------------
+class Core:
+    def __init__(self, data_file=DATA_FILE, reader=read_meta):
+        self.data_file = data_file
+        self.reader = reader
+        self.library = []      # list of file paths
+        self.meta = {}         # path -> {"title", "artist", "length"}
+        self.playlists = {}    # name -> list of paths
+        self.volume = 0.8
+        self.settings = {}
+        self.shuffle = False
+        self.repeat = "off"
+        self.queue = []        # paths in the order of the list they were started from
+        self.order = []        # indexes into queue, in play order
+        self.pos = -1          # position inside self.order
+        self.load()
+
+    # ---- saving / loading ------------------------------------------------
+    def load(self):
+        try:
+            with open(self.data_file, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                raise ValueError("not a dict")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            # unreadable or corrupt: keep a copy so nothing is lost, start fresh
+            try:
+                os.replace(self.data_file, self.data_file + ".bad")
+            except OSError:
+                pass
+            return
+
+        lib = d.get("library", [])
+        if isinstance(lib, list):
+            self.library = list(dict.fromkeys(p for p in lib if isinstance(p, str)))
+
+        meta = d.get("meta", {})
+        if isinstance(meta, dict):
+            for k, v in meta.items():
+                if isinstance(k, str) and isinstance(v, dict):
+                    self.meta[k] = {
+                        "title": str(v.get("title", "")) or self._name(k),
+                        "artist": str(v.get("artist", "")),
+                        "length": _clamp(v.get("length", 0), 0, 10 ** 6, 0.0),
+                    }
+
+        pls = d.get("playlists", {})
+        if isinstance(pls, dict):
+            for name, items in pls.items():
+                if isinstance(items, list):
+                    self.playlists[str(name)] = list(
+                        dict.fromkeys(p for p in items if isinstance(p, str))
+                    )
+
+        self.volume = _clamp(d.get("volume", 0.8), 0.0, 1.0, 0.8)
+        self.settings = d.get("settings", {}) if isinstance(d.get("settings", {}), dict) else {}
+        self.shuffle = d.get("shuffle") is True
+        rep = d.get("repeat", "off")
+        self.repeat = rep if rep in REPEAT_MODES else "off"
+
+    def save(self):
+        data = {
+            "library": self.library,
+            "meta": self.meta,
+            "playlists": self.playlists,
+            "volume": self.volume,
+            "settings": self.settings,
+            "shuffle": self.shuffle,
+            "repeat": self.repeat,
+        }
+        try:
+            os.makedirs(os.path.dirname(self.data_file) or ".", exist_ok=True)
+            tmp = self.data_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, self.data_file)
+            return True
+        except OSError:
+            return False
+
+    # ---- library ----------------------------------------------------------
+    @staticmethod
+    def _name(path):
+        return os.path.splitext(os.path.basename(path))[0]
+
+    def info(self, path):
+        m = self.meta.get(path)
+        if m:
+            return m
+        return {"title": self._name(path), "artist": "", "length": 0.0}
+
+    @staticmethod
+    def scan_folder(folder):
+        found = []
+        for root, dirs, files in os.walk(folder):
+            dirs.sort(key=str.lower)
+            for name in sorted(files, key=str.lower):
+                if name.lower().endswith(AUDIO_EXT):
+                    found.append(os.path.join(root, name))
+        return found
+
+    def add_paths(self, paths, progress=None):
+        """Add songs to the library. Returns how many were new."""
+        known = {os.path.normcase(p) for p in self.library}
+        added = 0
+        paths = list(paths)
+        for i, p in enumerate(paths):
+            p = os.path.abspath(p)
+            key = os.path.normcase(p)
+            if (
+                not p.lower().endswith(AUDIO_EXT)
+                or key in known
+                or not os.path.isfile(p)
+            ):
+                continue
+            self.library.append(p)
+            known.add(key)
+            self.meta[p] = self.reader(p)
+            added += 1
+            if progress and i % 25 == 0:
+                progress(i + 1, len(paths))
+        if added:
+            self.save()
+        return added
+
+    def remove_from_library(self, paths):
+        gone = set(paths)
+        self.library = [p for p in self.library if p not in gone]
+        for p in gone:
+            self.meta.pop(p, None)
+        for name in self.playlists:
+            self.playlists[name] = [p for p in self.playlists[name] if p not in gone]
+        self.save()
+
+    # ---- playlists --------------------------------------------------------
+    def create_playlist(self, name):
+        name = (name or "").strip()
+        if not name or name.lower() in {n.lower() for n in self.playlists} \
+                or name.lower() == "library":
+            return False
+        self.playlists[name] = []
+        self.save()
+        return True
+
+    def delete_playlist(self, name):
+        if name in self.playlists:
+            del self.playlists[name]
+            self.save()
+
+    def add_to_playlist(self, name, paths):
+        if name not in self.playlists:
+            return 0
+        have = set(self.playlists[name])
+        added = 0
+        for p in paths:
+            if p in self.meta and p not in have:
+                self.playlists[name].append(p)
+                have.add(p)
+                added += 1
+        if added:
+            self.save()
+        return added
+
+    def remove_from_playlist(self, name, paths):
+        if name in self.playlists:
+            gone = set(paths)
+            self.playlists[name] = [p for p in self.playlists[name] if p not in gone]
+            self.save()
+
+    def tracks_for(self, view, query=""):
+        """view=None means the whole library, otherwise a playlist name."""
+        src = self.library if view is None else self.playlists.get(view, [])
+        q = (query or "").strip().lower()
+        if not q:
+            return list(src)
+        out = []
+        for p in src:
+            m = self.info(p)
+            hay = ("%s %s %s" % (m["title"], m["artist"], os.path.basename(p))).lower()
+            if q in hay:
+                out.append(p)
+        return out
+
+    # ---- queue ------------------------------------------------------------
+    def start(self, paths, index):
+        paths = list(paths)
+        if not paths or not (0 <= index < len(paths)):
+            self.queue, self.order, self.pos = [], [], -1
+            return None
+        self.queue = paths
+        self._build_order(index)
+        return self.current()
+
+    def _build_order(self, first):
+        idx = list(range(len(self.queue)))
+        if self.shuffle:
+            rest = [i for i in idx if i != first]
+            random.shuffle(rest)
+            self.order = [first] + rest
+            self.pos = 0
+        else:
+            self.order = idx
+            self.pos = first
+
+    def current(self):
+        if 0 <= self.pos < len(self.order):
+            return self.queue[self.order[self.pos]]
+        return None
+
+    def toggle_shuffle(self):
+        self.shuffle = not self.shuffle
+        if self.order and self.pos >= 0:
+            self._build_order(self.order[self.pos])
+        self.save()
+        return self.shuffle
+
+    def cycle_repeat(self):
+        self.repeat = REPEAT_MODES[(REPEAT_MODES.index(self.repeat) + 1) % len(REPEAT_MODES)]
+        self.save()
+        return self.repeat
+
+    def _wrap(self):
+        n = len(self.queue)
+        last = self.order[self.pos]
+        if self.shuffle:
+            idx = list(range(n))
+            random.shuffle(idx)
+            if n > 1 and idx[0] == last:
+                j = random.randrange(1, n)
+                idx[0], idx[j] = idx[j], idx[0]
+            self.order = idx
+        self.pos = 0
+
+    def advance(self, auto=False):
+        """Next track. auto=True means the song ended by itself."""
+        if not self.order:
+            return None
+        if auto and self.repeat == "one":
+            return self.current()
+        if self.pos + 1 < len(self.order):
+            self.pos += 1
+            return self.current()
+        if auto and self.repeat != "all":
+            return None  # end of the queue: stop
+        self._wrap()
+        return self.current()
+
+    def previous(self):
+        if not self.order:
+            return None
+        if self.pos > 0:
+            self.pos -= 1
+        elif self.repeat == "all":
+            self.pos = len(self.order) - 1
+        return self.current()
+
+
+# --------------------------------------------------------------------------
+# Audio: thin wrapper around pygame's music player (no window, no video)
+# --------------------------------------------------------------------------
+class Audio:
+    def __init__(self):
+        os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        import pygame
+
+        self.pg = pygame
+        self.error = pygame.error
+        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=2048)
+
+    def play(self, path, start=0.0):
+        """Play from `start` seconds. Returns the position it really started at."""
+        m = self.pg.mixer.music
+        m.load(path)
+        try:
+            m.play(start=max(0.0, float(start)))
+            return max(0.0, float(start))
+        except self.pg.error:
+            if start <= 0:
+                raise
+            m.play()  # this format can't jump: start from the beginning
+            return 0.0
+
+    def pause(self):
+        self.pg.mixer.music.pause()
+
+    def resume(self):
+        self.pg.mixer.music.unpause()
+
+    def stop(self):
+        self.pg.mixer.music.stop()
+
+    def busy(self):
+        return self.pg.mixer.music.get_busy()
+
+    def set_volume(self, v):
+        self.pg.mixer.music.set_volume(max(0.0, min(1.0, v)))
+
+    def close(self):
+        try:
+            self.pg.mixer.music.stop()
+            self.pg.mixer.quit()
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------
+# Window
+# --------------------------------------------------------------------------
+class Bar:
+    """A small clickable / draggable bar (used for seeking and volume)."""
+
+    PAD = 7
+
+    def __init__(self, parent, height, on_drag=None, on_commit=None, width=None):
+        import tkinter as tk
+
+        kw = {"width": width} if width else {}
+        self.c = tk.Canvas(parent, height=height, bg=BAR, highlightthickness=0,
+                           cursor="hand2", **kw)
+        self.height = height
+        self.frac = 0.0
+        self.dragging = False
+        self.on_drag = on_drag
+        self.on_commit = on_commit
+        self.c.bind("<Configure>", lambda e: self.draw())
+        self.c.bind("<Button-1>", self._down)
+        self.c.bind("<B1-Motion>", self._move)
+        self.c.bind("<ButtonRelease-1>", self._up)
+
+    def _frac_at(self, x):
+        w = max(1, self.c.winfo_width() - 2 * self.PAD)
+        return min(1.0, max(0.0, (x - self.PAD) / w))
+
+    def _down(self, e):
+        self.dragging = True
+        self.frac = self._frac_at(e.x)
+        self.draw()
+        if self.on_drag:
+            self.on_drag(self.frac)
+
+    def _move(self, e):
+        if self.dragging:
+            self.frac = self._frac_at(e.x)
+            self.draw()
+            if self.on_drag:
+                self.on_drag(self.frac)
+
+    def _up(self, e):
+        if self.dragging:
+            self.dragging = False
+            self.frac = self._frac_at(e.x)
+            self.draw()
+            if self.on_commit:
+                self.on_commit(self.frac)
+
+    def set(self, frac):
+        if not self.dragging:
+            self.frac = min(1.0, max(0.0, frac))
+            self.draw()
+
+    def draw(self):
+        c = self.c
+        w = c.winfo_width()
+        mid = self.height // 2
+        x = self.PAD + self.frac * max(0, w - 2 * self.PAD)
+        c.delete("all")
+        c.create_rectangle(self.PAD, mid - 2, max(self.PAD, w - self.PAD), mid + 2,
+                           fill=FIELD, width=0)
+        c.create_rectangle(self.PAD, mid - 2, x, mid + 2, fill=ACCENT, width=0)
+        c.create_oval(x - 5, mid - 5, x + 5, mid + 5, fill=FG, width=0)
+
+
+class IconButton:
+    """A round play/pause button or a prev/next arrow, drawn on a small canvas."""
+
+    def __init__(self, parent, kind, size, command):
+        import tkinter as tk
+
+        self.c = tk.Canvas(parent, width=size, height=size, bg=BAR,
+                           highlightthickness=0, cursor="hand2")
+        self.kind = kind
+        self.size = size
+        self.hover = False
+        self.c.bind("<Button-1>", lambda e: command())
+        self.c.bind("<Enter>", lambda e: self._hover(True))
+        self.c.bind("<Leave>", lambda e: self._hover(False))
+        self.draw()
+
+    def _hover(self, on):
+        self.hover = on
+        self.draw()
+
+    def set_kind(self, kind):
+        if kind != self.kind:
+            self.kind = kind
+            self.draw()
+
+    def draw(self):
+        c, s, k = self.c, self.size, self.kind
+        col = FG if self.hover else MUTED
+        c.delete("all")
+        if k in ("play", "pause"):
+            c.create_oval(2, 2, s - 2, s - 2, fill=ACCENT if self.hover else FG, width=0)
+            if k == "play":
+                c.create_polygon(s * 0.41, s * 0.30, s * 0.41, s * 0.70, s * 0.72, s * 0.50,
+                                 fill=BAR, width=0)
+            else:
+                c.create_rectangle(s * 0.35, s * 0.30, s * 0.46, s * 0.70, fill=BAR, width=0)
+                c.create_rectangle(s * 0.54, s * 0.30, s * 0.65, s * 0.70, fill=BAR, width=0)
+        elif k == "next":
+            c.create_polygon(s * 0.26, s * 0.28, s * 0.26, s * 0.72, s * 0.62, s * 0.50,
+                             fill=col, width=0)
+            c.create_rectangle(s * 0.66, s * 0.28, s * 0.74, s * 0.72, fill=col, width=0)
+        else:  # prev
+            c.create_polygon(s * 0.74, s * 0.28, s * 0.74, s * 0.72, s * 0.38, s * 0.50,
+                             fill=col, width=0)
+            c.create_rectangle(s * 0.26, s * 0.28, s * 0.34, s * 0.72, fill=col, width=0)
+
+
+class App:
+    def __init__(self, core, audio):
+        import tkinter as tk
+        import tkinter.font as tkfont
+        from tkinter import filedialog, messagebox, simpledialog, ttk
+
+        self.tk, self.ttk, self.tkfont = tk, ttk, tkfont
+        self.fd, self.mb, self.sd = filedialog, messagebox, simpledialog
+        self.core = core
+        self.audio = audio
+        self.clock = Clock()
+        liked_name = next((n for n in self.core.playlists if n.casefold() == "my liked songs"), None)
+        self.liked_playlist = liked_name or "my liked songs"
+        if liked_name is None:
+            self.core.playlists[self.liked_playlist] = []
+            self.core.save()
+
+        self.loaded = False      # a track is loaded (playing or paused)
+        self.paused = False
+        self.started_at = 0.0
+        self.length = 0.0
+        self.view = None         # None = library, else playlist name
+        self.view_paths = []
+        self.nav_names = []
+        self._search_job = None
+        self._status_job = None
+        self._time_text = ("", "")
+        self._hover = ""
+        self._dl_q = queue.Queue()
+        self._dl_busy = False
+
+        self.root = tk.Tk()
+        self._load_appearance_settings()
+        self._build()
+        self.audio.set_volume(self.core.volume)
+        self.vol.set(round(self.core.volume * 100))
+        self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
+        self._refresh_nav()
+        self._refresh_list()
+        self._refresh_buttons()
+        if not self.core.library:
+            self.status("Welcome! Click “Add folder” to load your music.", 20000)
+
+    def _load_appearance_settings(self):
+        global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
+        cfg = self.core.settings
+        theme = cfg.get("theme", "dark")
+        palettes = {
+            "dark": ("#090d12", "#101720", "#0b1119", "#0b121a", "#1a2632", "#243746", "#17232e", "#183d3a", "#f3f7fa", "#91a0ad"),
+            "light": ("#edf1f6", "#ffffff", "#e2e8f0", "#f7f9fc", "#e8edf4", "#d6e0eb", "#e9eef5", "#d8e9e7", "#17212b", "#647384"),
+            "amoled": ("#000000", "#080808", "#030303", "#050505", "#171717", "#292929", "#111111", "#142d2a", "#f5f5f5", "#929292"),
+        }
+        BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED = palettes.get(theme, palettes["dark"])
+        ACCENT = cfg.get("accent", "#42dfc2")
+        wallpaper = cfg.get("wallpaper", "default")
+        wallpaper_colors = {"default": None, "ocean": "#102331", "purple": "#21182f", "forest": "#12251e", "rose": "#2b1922", "slate": "#202833"}
+        if wallpaper_colors.get(wallpaper):
+            BG = wallpaper_colors[wallpaper]
+        self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
+        self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
+
+    def open_settings(self):
+        tk = self.tk
+        from tkinter import colorchooser
+        win = tk.Toplevel(self.root)
+        win.title("tune25 settings")
+        win.configure(bg=PANEL)
+        win.geometry("470x570")
+        win.minsize(430, 500)
+        win.transient(self.root)
+        win.grab_set()
+        tk.Label(win, text="Personalize tune25", bg=PANEL, fg=FG,
+                 font=self.f_title).pack(anchor="w", padx=24, pady=(22, 4))
+        tk.Label(win, text="Changes are saved automatically.", bg=PANEL, fg=MUTED,
+                 font=self.f_small).pack(anchor="w", padx=24, pady=(0, 18))
+        body = tk.Frame(win, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=24, pady=4)
+        def heading(txt):
+            tk.Label(body, text=txt, bg=PANEL, fg=ACCENT, font=self.f_bold).pack(anchor="w", pady=(12, 5))
+        def choice(label, variable, values, command=None):
+            row = tk.Frame(body, bg=PANEL); row.pack(fill="x", pady=3)
+            tk.Label(row, text=label, bg=PANEL, fg=FG, font=self.f_norm, width=14, anchor="w").pack(side="left")
+            box = self.ttk.Combobox(row, textvariable=variable, values=values, state="readonly", width=22)
+            box.pack(side="right", fill="x", expand=True)
+            if command: box.bind("<<ComboboxSelected>>", lambda e: command())
+            return box
+        cfg = self.core.settings
+        theme_v = tk.StringVar(value=cfg.get("theme", "dark"))
+        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
+        font_v = tk.StringVar(value=cfg.get("font", self._font_family))
+        size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
+        heading("APPEARANCE")
+        choice("Theme", theme_v, ["dark", "light", "amoled"])
+        choice("Wallpaper", wallpaper_v, ["default", "ocean", "purple", "forest", "rose", "slate"])
+        choice("Font", font_v, ["Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma", "Trebuchet MS", "Consolas"])
+        tk.Label(body, text="Font size", bg=PANEL, fg=FG, font=self.f_norm).pack(anchor="w", pady=(12, 0))
+        size_row = tk.Frame(body, bg=PANEL); size_row.pack(fill="x")
+        size_label = tk.Label(size_row, text=str(size_v.get()), bg=PANEL, fg=FG, width=3)
+        size_label.pack(side="right")
+        tk.Scale(size_row, from_=8, to=20, resolution=1, orient="horizontal", variable=size_v,
+                 showvalue=False, bg=PANEL, fg=FG, troughcolor=FIELD, activebackground=ACCENT,
+                 highlightthickness=0, command=lambda v: size_label.configure(text=str(int(float(v))))).pack(side="left", fill="x", expand=True)
+        heading("ACCENT COLOR")
+        accent_row = tk.Frame(body, bg=PANEL); accent_row.pack(fill="x")
+        accent_preview = tk.Label(accent_row, text="  Current accent  ", bg=ACCENT, fg="#081014", padx=10, pady=7)
+        accent_preview.pack(side="left")
+        def pick_accent():
+            chosen = colorchooser.askcolor(color=cfg.get("accent", ACCENT), parent=win, title="Choose accent color")[1]
+            if chosen:
+                cfg["accent"] = chosen
+                accent_preview.configure(bg=chosen)
+        tk.Button(accent_row, text="Choose color…", command=pick_accent).pack(side="right")
+        heading("SAVE")
+        tk.Label(body, text="Your choices are stored with your tune25 library settings.",
+                 bg=PANEL, fg=MUTED, font=self.f_small, wraplength=390, justify="left").pack(anchor="w")
+        def apply():
+            cfg.update({"theme": theme_v.get(), "wallpaper": wallpaper_v.get(),
+                        "font": font_v.get(), "font_size": size_v.get()})
+            self.core.settings = cfg
+            self.core.save()
+            self.mb.showinfo("Settings saved", "Your appearance choices have been saved. Restart tune25 to apply the full theme and font changes.", parent=win)
+            win.destroy()
+        tk.Button(win, text="Save settings", command=apply, bg=ACCENT, fg="#071014",
+                  activebackground=ACCENT, relief="flat", padx=18, pady=9).pack(anchor="e", padx=24, pady=20)
+
+    # ---- building the window ---------------------------------------------
+    def _px(self, n):
+        return int(n * getattr(self, "sc", 1.0))
+
+    def _button(self, parent, text, command, bg, width=None, anchor="center"):
+        tk = self.tk
+        b = tk.Label(parent, text=text, bg=bg, fg=FG, font=self.f_norm,
+                     padx=10, pady=6, cursor="hand2", anchor=anchor)
+        if width:
+            b.configure(width=width)
+        b.bind("<Button-1>", lambda e: command())
+        b.bind("<Enter>", lambda e: b.configure(bg=HOVER, fg=ACCENT))
+        b.bind("<Leave>", lambda e: b.configure(bg=bg, fg=FG))
+        return b
+
+    def _build(self):
+        tk, ttk, tkfont = self.tk, self.ttk, self.tkfont
+        root = self.root
+        try:  # scale pixel sizes on high-DPI screens
+            self.sc = max(1.0, float(root.winfo_fpixels("1i")) / 96.0)
+        except Exception:
+            self.sc = 1.0
+        px = self._px
+        root.title(APP_NAME)
+        root.geometry("%dx%d" % (px(1180), px(760)))
+        root.minsize(px(900), px(600))
+        root.configure(bg=BG)
+
+        fam = self._font_family
+        fs = self._font_size
+        self.f_norm = tkfont.Font(family=fam, size=fs)
+        self.f_bold = tkfont.Font(family=fam, size=fs, weight="bold")
+        self.f_title = tkfont.Font(family=fam, size=fs + 9, weight="bold")
+        self.f_big = tkfont.Font(family=fam, size=fs + 17, weight="bold")
+        self.f_small = tkfont.Font(family=fam, size=max(8, fs - 1))
+
+        root.grid_rowconfigure(0, weight=1)
+        root.grid_columnconfigure(1, weight=1)
+        root.grid_columnconfigure(2, weight=0)
+        root.grid_columnconfigure(3, weight=0)
+
+        # sidebar
+        side = tk.Frame(root, bg=SIDE, width=px(232))
+        side.grid(row=0, column=0, sticky="ns")
+        side.pack_propagate(False)
+        side.configure(highlightthickness=1, highlightbackground="#17232e")
+        tk.Label(side, text=APP_NAME, bg=SIDE, fg=ACCENT, font=self.f_title
+                 ).pack(anchor="w", padx=20, pady=(22, 18))
+        self._button(side, "+  Add folder", self.add_folder, SIDE, anchor="w"
+                     ).pack(fill="x", padx=10, pady=3)
+        self._button(side, "+  Add files", self.add_files, SIDE, anchor="w"
+                     ).pack(fill="x", padx=10, pady=3)
+        self._button(side, "+  Add from link", self.add_link, SIDE, anchor="w"
+                     ).pack(fill="x", padx=10, pady=3)
+        tk.Frame(side, bg=FIELD, height=1).pack(fill="x", padx=16, pady=(14, 0))
+        tk.Label(side, text="YOUR MUSIC", bg=SIDE, fg=MUTED, font=self.f_small
+                 ).pack(anchor="w", padx=20, pady=(18, 8))
+        self._button(side, "Delete playlist", self.delete_playlist, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=(0, 8))
+        self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=1)
+        self._button(side, "⚙  Settings", self.open_settings, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=(1, 10))
+        self.nav = tk.Listbox(side, bg=SIDE, fg=FG, selectbackground=NAV_SEL,
+                              selectforeground=ACCENT, activestyle="none",
+                              highlightthickness=0, borderwidth=0,
+                              exportselection=False, font=self.f_bold, height=12)
+        self.nav.pack(fill="both", expand=True, padx=12, pady=(4, 12))
+        self.nav.bind("<<ListboxSelect>>", self._on_nav)
+        self.nav.bind("<space>", self._key_space)
+
+        # main area
+        main = tk.Frame(root, bg=PANEL)
+        main.grid(row=0, column=1, sticky="nsew")
+        main.grid_rowconfigure(1, weight=1)
+        main.grid_columnconfigure(0, weight=1)
+
+        head = tk.Frame(main, bg=PANEL)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=28, pady=(28, 18))
+        titles = tk.Frame(head, bg=PANEL)
+        titles.pack(side="left")
+        self.title_var = tk.StringVar()
+        self.sub_var = tk.StringVar()
+        tk.Label(titles, textvariable=self.title_var, bg=PANEL, fg=FG,
+                 font=self.f_big, anchor="w").pack(anchor="w")
+        tk.Label(titles, textvariable=self.sub_var, bg=PANEL, fg=MUTED,
+                 font=self.f_small, anchor="w").pack(anchor="w", pady=(5, 0))
+        self.search_var = tk.StringVar()
+        self.search = tk.Entry(head, textvariable=self.search_var, bg=FIELD, fg=FG,
+                               insertbackground=FG, relief="flat",
+                               font=self.f_norm, width=30)
+        self.search.pack(side="right", ipady=9, ipadx=8)
+        tk.Label(head, text="Search", bg=PANEL, fg=MUTED, font=self.f_small
+                 ).pack(side="right", padx=8)
+        self.search_var.trace_add("write", self._on_search)
+
+        st = ttk.Style(root)
+        st.theme_use("clam")
+        st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                     foreground=FG, borderwidth=0, rowheight=px(44), font=self.f_norm)
+        st.map("Treeview", background=[("selected", SEL)],
+               foreground=[("selected", FG)])
+        st.configure("Treeview.Heading", background=BG, foreground=MUTED,
+                     relief="flat", borderwidth=0, font=self.f_bold)
+        st.map("Treeview.Heading", background=[("active", BG)])
+        st.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
+                     borderwidth=0, arrowcolor=MUTED)
+
+        self.tree = ttk.Treeview(main, columns=("n", "title", "artist", "time", "heart"),
+                                 show="headings", selectmode="extended")
+        for col, text, width, anchor, stretch in (
+            ("n", "#", 44, "e", False),
+            ("title", "Title", 340, "w", True),
+            ("artist", "Artist", 200, "w", True),
+            ("time", "Time", 70, "e", False),
+            ("heart", "", 34, "center", False),
+        ):
+            self.tree.heading(col, text=text, anchor=anchor)
+            self.tree.column(col, width=px(width), anchor=anchor, stretch=stretch)
+        self.tree.tag_configure("hover", background=HOVER)
+        self.tree.tag_configure("playing", foreground=ACCENT)
+        self.tree.tag_configure("heart_hover", foreground="#d9dfe5")
+        self.tree.tag_configure("heart_liked", foreground="#ff405d")
+        sb = ttk.Scrollbar(main, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=(28, 0), pady=(0, 12))
+        sb.grid(row=1, column=1, sticky="ns", pady=(0, 12), padx=(0, 12))
+        self.tree.bind("<Motion>", self._on_hover)
+        self.tree.bind("<Button-1>", self._on_tree_click, add="+")
+        self.tree.bind("<Leave>", lambda e: self._on_hover(None))
+        self.tree.bind("<Double-1>", self._on_double)
+        self.tree.bind("<Return>", self._on_enter)
+        self.tree.bind("<Delete>", lambda e: self._remove_selected())
+        self.tree.bind("<space>", self._key_space)
+        self.tree.bind("<Button-3>", self._popup)
+        if sys.platform == "darwin":
+            self.tree.bind("<Button-2>", self._popup)
+            self.tree.bind("<Control-Button-1>", self._popup)
+
+        self.status_var = tk.StringVar()
+        tk.Label(main, textvariable=self.status_var, bg=PANEL, fg=MUTED,
+                 font=self.f_small, anchor="w").grid(
+            row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=6)
+
+        # Built-in lyrics panel: hidden until the microphone icon is clicked.
+        self._lyrics_panel_width = px(300)
+        self.lyrics_sash = tk.Frame(root, bg=FIELD, width=px(6), cursor="sb_h_double_arrow")
+        self.lyrics_sash.grid_propagate(False)
+        self.lyrics_sash.bind("<Button-1>", self._start_lyrics_resize)
+        self.lyrics_sash.bind("<B1-Motion>", self._drag_lyrics_resize)
+        self.lyrics_sash.bind("<Enter>", lambda e: self.lyrics_sash.configure(bg=ACCENT))
+        self.lyrics_sash.bind("<Leave>", lambda e: self.lyrics_sash.configure(bg=FIELD))
+        self.lyrics_panel = tk.Frame(root, bg=BG, width=self._lyrics_panel_width,
+                                     highlightthickness=1, highlightbackground="#263541")
+        self.lyrics_panel.grid_propagate(False)
+        self.lyrics_panel.grid_columnconfigure(0, weight=1)
+        self.lyrics_panel.grid_rowconfigure(2, weight=1)
+        lyric_head = tk.Frame(self.lyrics_panel, bg=BG)
+        lyric_head.grid(row=0, column=0, sticky="ew", padx=16, pady=(18, 8))
+        tk.Label(lyric_head, text="LYRICS", bg=BG, fg=ACCENT,
+                 font=self.f_bold).pack(side="left")
+        self._lyrics_font_size = 11
+        size_controls = tk.Frame(lyric_head, bg=BG)
+        size_controls.pack(side="right", padx=(8, 10))
+        for label, delta in (("A−", -1), ("A+", 1)):
+            control = tk.Label(size_controls, text=label, bg=BG, fg=MUTED,
+                               font=self.f_bold, cursor="hand2", padx=5)
+            control.pack(side="left")
+            control.bind("<Button-1>", lambda e, d=delta: self._change_lyrics_size(d))
+            control.bind("<Enter>", lambda e, w=control: w.configure(fg=ACCENT))
+            control.bind("<Leave>", lambda e, w=control: w.configure(fg=MUTED))
+        close_lyrics = tk.Label(lyric_head, text="×", bg=BG, fg=MUTED,
+                                font=self.f_title, cursor="hand2")
+        close_lyrics.pack(side="right")
+        close_lyrics.bind("<Button-1>", lambda e: self.close_lyrics())
+        self.lyrics_title = tk.Label(self.lyrics_panel, text="Choose a song",
+                                     bg=BG, fg=FG, font=self.f_bold,
+                                     wraplength=250, justify="left", anchor="w")
+        self.lyrics_title.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+        lyric_body = tk.Frame(self.lyrics_panel, bg=PANEL,
+                              highlightthickness=1, highlightbackground="#263541")
+        lyric_body.grid(row=2, column=0, sticky="nsew", padx=12, pady=(0, 14))
+        self.lyrics_text = tk.Text(lyric_body, wrap="word", bg=PANEL, fg=FG,
+                                   insertbackground=FG, relief="flat", borderwidth=0,
+                                   padx=12, pady=18,
+                                   font=(self.f_norm.actual("family"), self._lyrics_font_size, "bold"),
+                                   spacing1=5, spacing3=8, state="disabled")
+        lyric_scroll = ttk.Scrollbar(lyric_body, orient="vertical",
+                                     command=self.lyrics_text.yview)
+        self.lyrics_text.configure(yscrollcommand=lyric_scroll.set)
+        lyric_scroll.pack(side="right", fill="y")
+        self.lyrics_text.pack(side="left", fill="both", expand=True)
+        self.lyrics_text.tag_configure("current", foreground=ACCENT, background="#1c3438")
+        self.lyrics_text.tag_configure("normal", foreground=FG, justify="center")
+        self.lyrics_text.tag_configure("muted", foreground=MUTED, justify="center")
+        self.lyrics_sash.grid_remove()
+        self.lyrics_panel.grid_remove()
+        self._lyrics_path = None
+        self._lyrics_lines = []
+        self._lyrics_job = None
+        self._lyrics_last = -1
+        self._lyrics_request = 0
+
+        # bottom player bar
+        bar = tk.Frame(root, bg=BAR, height=px(108), highlightthickness=1, highlightbackground="#1b2935")
+        bar.grid(row=1, column=0, columnspan=3, sticky="ew")
+        bar.grid_propagate(False)
+        bar.grid_columnconfigure(1, weight=1)
+        bar.grid_rowconfigure(0, weight=1)
+
+        left = tk.Frame(bar, bg=BAR, width=px(330))
+        left.grid(row=0, column=0, sticky="nsw", padx=16)
+        left.pack_propagate(False)
+        self.art_size = px(68)
+        self.art = tk.Canvas(left, width=self.art_size, height=self.art_size, bg=BAR,
+                             highlightthickness=0)
+        self.art.pack(side="left")
+        inner = tk.Frame(left, bg=BAR)
+        inner.pack(side="left", padx=(12, 0))
+        title_row = tk.Frame(inner, bg=BAR)
+        title_row.pack(anchor="w")
+        self.np_title = tk.Label(title_row, text="Nothing playing", bg=BAR, fg=FG,
+                                 font=self.f_bold, anchor="w")
+        self.np_title.pack(side="left")
+        self.b_lyrics = tk.Label(title_row, text="🎤︎︎", bg=BAR, fg=MUTED,
+                                 font=self.f_norm, cursor="hand2", padx=5)
+        self.b_lyrics.pack(side="left")
+        self.b_lyrics.bind("<Button-1>", lambda e: self.open_lyrics())
+        self.b_lyrics.bind("<Enter>", lambda e: self.b_lyrics.configure(fg=ACCENT))
+        self.b_lyrics.bind("<Leave>", lambda e: self.b_lyrics.configure(fg=MUTED))
+        self.np_artist = tk.Label(inner, text="", bg=BAR, fg=MUTED,
+                                  font=self.f_small, anchor="w")
+        self.np_artist.pack(anchor="w")
+        self._set_art("")
+
+        mid = tk.Frame(bar, bg=BAR)
+        mid.grid(row=0, column=1, sticky="ew", padx=10)
+        row = tk.Frame(mid, bg=BAR)
+        row.pack(pady=(12, 5))
+        self.b_shuffle = self._button(row, "Shuffle", self.toggle_shuffle, BAR, width=8)
+        self.b_prev = IconButton(row, "prev", px(34), self.prev_track)
+        self.b_play = IconButton(row, "play", px(40), self.toggle_play)
+        self.b_next = IconButton(row, "next", px(34), self.next_track)
+        self.b_repeat = self._button(row, "Repeat", self.cycle_repeat, BAR, width=11)
+        self.b_shuffle.pack(side="left", padx=6)
+        self.b_prev.c.pack(side="left", padx=4)
+        self.b_play.c.pack(side="left", padx=6)
+        self.b_next.c.pack(side="left", padx=4)
+        self.b_repeat.pack(side="left", padx=6)
+        srow = tk.Frame(mid, bg=BAR)
+        srow.pack(fill="x")
+        self.t_cur = tk.Label(srow, text="0:00", width=6, bg=BAR, fg=MUTED,
+                              font=self.f_small)
+        self.t_cur.pack(side="left")
+        self.t_tot = tk.Label(srow, text="0:00", width=6, bg=BAR, fg=MUTED,
+                              font=self.f_small)
+        self.t_tot.pack(side="right")
+        self.seek = Bar(srow, px(18), on_drag=self._seek_drag, on_commit=self._seek_commit)
+        self.seek.c.pack(side="left", fill="x", expand=True)
+
+        right = tk.Frame(bar, bg=BAR, width=px(220))
+        right.grid(row=0, column=2, sticky="nse", padx=16)
+        right.pack_propagate(False)
+        tk.Label(right, text="Volume", bg=BAR, fg=MUTED, font=self.f_small
+                 ).pack(side="left")
+        self.vol = tk.Scale(right, from_=0, to=100, resolution=1, orient="horizontal",
+                            showvalue=False, length=px(145), width=px(10), sliderlength=px(16),
+                            bg=BAR, fg=FG, troughcolor=FIELD, activebackground=ACCENT,
+                            highlightthickness=0, bd=0, command=self._vol_scale)
+        self.vol.pack(side="left", padx=(8, 4))
+        self.vol_value = tk.Label(right, text="80%", bg=BAR, fg=FG, font=self.f_small, width=4)
+        self.vol_value.pack(side="left")
+
+        # keyboard
+        root.bind("<space>", self._key_space)
+        root.bind("<Left>", lambda e: self._key_seek(-5))
+        root.bind("<Right>", lambda e: self._key_seek(5))
+        root.bind("<Control-Left>", lambda e: self.prev_track())
+        root.bind("<Control-Right>", lambda e: self.next_track())
+        root.bind("<Control-Up>", lambda e: self._key_volume(0.05))
+        root.bind("<Control-Down>", lambda e: self._key_volume(-0.05))
+        root.bind("<Control-f>", lambda e: self.search.focus_set())
+        root.bind("<Control-l>", lambda e: self.add_link())
+        self.search.bind("<Escape>", lambda e: (self.search_var.set(""),
+                                                self.tree.focus_set()))
+        root.protocol("WM_DELETE_WINDOW", self._close)
+
+    # ---- small UI helpers ---------------------------------------------------
+    def status(self, text, ms=6000):
+        self.status_var.set(text)
+        if self._status_job:
+            self.root.after_cancel(self._status_job)
+        self._status_job = self.root.after(ms, lambda: self.status_var.set(""))
+
+    def _typing(self):
+        try:
+            return isinstance(self.root.focus_get(), self.tk.Entry)
+        except Exception:
+            return False
+
+    def _refresh_buttons(self):
+        self.b_shuffle.configure(fg=ACCENT if self.core.shuffle else FG)
+        names = {"off": "Repeat", "all": "Repeat all", "one": "Repeat 1"}
+        self.b_repeat.configure(text=names[self.core.repeat],
+                                fg=FG if self.core.repeat == "off" else ACCENT)
+        self.b_play.set_kind("pause" if (self.loaded and not self.paused) else "play")
+
+    def _refresh_nav(self):
+        if self.view is not None and (
+                self.view not in self.core.playlists
+                or (self.view == self.liked_playlist
+                    and not self.core.playlists.get(self.liked_playlist))):
+            self.view = None
+        self.nav.delete(0, "end")
+        self.nav.insert("end", "  Library")
+        self.nav_names = [n for n, tracks in self.core.playlists.items()
+                          if n != self.liked_playlist or bool(tracks)]
+        for n in self.nav_names:
+            self.nav.insert("end", "  " + n)
+        idx = 0 if self.view is None else self.nav_names.index(self.view) + 1
+        self.nav.selection_clear(0, "end")
+        self.nav.selection_set(idx)
+
+    def _refresh_list(self):
+        self.view_paths = self.core.tracks_for(self.view, self.search_var.get())
+        self.tree.delete(*self.tree.get_children())
+        self._hover = ""
+        cur = self.core.current() if self.loaded else None
+        for i, p in enumerate(self.view_paths):
+            m = self.core.info(p)
+            t = fmt_time(m["length"]) if m["length"] > 0 else "-"
+            liked = p in self.core.playlists.get(self.liked_playlist, [])
+            heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
+            self.tree.insert("", "end", iid=str(i),
+                             values=(i + 1, m["title"], m["artist"], t, heart),
+                             tags=("playing",) if p == cur else ())
+        name = "Library" if self.view is None else self.view
+        n = len(self.view_paths)
+        self.title_var.set(shorten(name, 28))
+        self.sub_var.set("%d track%s" % (n, "" if n == 1 else "s"))
+
+    def _tags_for(self, iid):
+        i = int(iid)
+        tags = []
+        if (self.loaded and 0 <= i < len(self.view_paths)
+                and self.view_paths[i] == self.core.current()):
+            tags.append("playing")
+        if iid == self._hover:
+            tags.append("hover")
+        if 0 <= i < len(self.view_paths) and self.view_paths[i] in self.core.playlists.get(self.liked_playlist, []):
+            tags.append("heart_liked")
+        elif iid == self._hover:
+            tags.append("heart_hover")
+        return tuple(tags)
+
+    def _mark_playing(self):
+        for iid in self.tree.get_children():
+            self.tree.item(iid, tags=self._tags_for(iid))
+
+    def _on_hover(self, event):
+        iid = self.tree.identify_row(event.y) if event is not None else ""
+        if iid == self._hover:
+            return
+        old, self._hover = self._hover, iid
+        for x in (old, iid):
+            if x:
+                i = int(x)
+                if 0 <= i < len(self.view_paths):
+                    p = self.view_paths[i]
+                    liked = p in self.core.playlists.get(self.liked_playlist, [])
+                    vals = list(self.tree.item(x, "values"))
+                    vals[4] = "♥" if liked else ("♡" if x == iid else "")
+                    self.tree.item(x, values=vals, tags=self._tags_for(x))
+
+    def _on_tree_click(self, event):
+        row = self.tree.identify_row(event.y)
+        col = self.tree.identify_column(event.x)
+        if row and col == "#5":
+            idx = int(row)
+            if 0 <= idx < len(self.view_paths):
+                self._toggle_like(self.view_paths[idx])
+                return "break"
+
+    def _toggle_like(self, path):
+        liked = self.core.playlists.setdefault(self.liked_playlist, [])
+        if path in liked:
+            liked.remove(path)
+            self.status("Removed from My liked songs")
+        else:
+            if path in self.core.meta and path not in liked:
+                liked.append(path)
+            self.status("Added to My liked songs")
+        self.core.save()
+        self._refresh_nav()
+        self._refresh_list()
+
+    def _set_art(self, title):
+        c, s = self.art, self.art_size
+        c.delete("all")
+        c.create_rectangle(0, 0, s, s, fill=art_color(title) if title else FIELD, width=0)
+        if title:
+            c.create_text(s // 2, s // 2, text=title[:1].upper(), fill=FG, font=self.f_title)
+
+    def _selected_paths(self):
+        out = []
+        for iid in self.tree.selection():
+            i = int(iid)
+            if 0 <= i < len(self.view_paths):
+                out.append(self.view_paths[i])
+        return out
+
+    # ---- events: list / sidebar -------------------------------------------
+    def _on_nav(self, _event=None):
+        sel = self.nav.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        if idx == 0:
+            self.view = None
+        elif idx - 1 < len(self.nav_names):
+            self.view = self.nav_names[idx - 1]
+        self._refresh_list()
+
+    def _on_search(self, *_args):
+        if self._search_job:
+            self.root.after_cancel(self._search_job)
+        self._search_job = self.root.after(150, self._refresh_list)
+
+    def _on_double(self, event):
+        row = self.tree.identify_row(event.y)
+        if row:
+            self._play_from_view(int(row))
+
+    def _on_enter(self, _event=None):
+        sel = self.tree.selection()
+        if sel:
+            self._play_from_view(int(sel[0]))
+        return "break"
+
+    def _popup(self, event):
+        tk = self.tk
+        row = self.tree.identify_row(event.y)
+        if not row:
+            return
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+        style = dict(tearoff=0, bg=FIELD, fg=FG, activebackground=SEL,
+                     activeforeground=FG, borderwidth=0)
+        m = tk.Menu(self.root, **style)
+        m.add_command(label="Play", command=lambda: self._play_from_view(int(row)))
+        names = list(self.core.playlists)
+        if names:
+            sub = tk.Menu(m, **style)
+            for n in names:
+                sub.add_command(label=n, command=lambda n=n: self._add_selected_to(n))
+            m.add_cascade(label="Add to playlist", menu=sub)
+        else:
+            m.add_command(label="Add to playlist (make one first)", state="disabled")
+        m.add_command(
+            label="Remove from library" if self.view is None else "Remove from this playlist",
+            command=self._remove_selected)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def _add_selected_to(self, name):
+        paths = self._selected_paths()
+        n = self.core.add_to_playlist(name, paths)
+        if n:
+            self.status("Added %d track%s to %s" % (n, "" if n == 1 else "s", name))
+        else:
+            self.status("Already in %s" % name)
+
+    def _remove_selected(self):
+        paths = self._selected_paths()
+        if not paths:
+            return
+        if self.view is None:
+            if not self.mb.askyesno(
+                    APP_NAME,
+                    "Remove %d track(s) from your library and playlists?\n"
+                    "The files on your computer are NOT deleted." % len(paths)):
+                return
+            self.core.remove_from_library(paths)
+        else:
+            self.core.remove_from_playlist(self.view, paths)
+        self._refresh_list()
+
+    # ---- library / playlist actions ---------------------------------------
+    def _add(self, paths):
+        def progress(done, total):
+            self.status_var.set("Reading song info... %d / %d" % (done, total))
+            self.root.update_idletasks()
+
+        n = self.core.add_paths(paths, progress)
+        self._refresh_list()
+        if n:
+            self.status("Added %d song%s" % (n, "" if n == 1 else "s"))
+        else:
+            self.status("No new songs found (mp3, ogg, wav, flac)")
+
+    def add_folder(self):
+        folder = self.fd.askdirectory(title="Choose your music folder")
+        if folder:
+            self.status_var.set("Scanning folder...")
+            self.root.update_idletasks()
+            self._add(self.core.scan_folder(folder))
+
+    def add_files(self):
+        files = self.fd.askopenfilenames(
+            title="Choose songs",
+            filetypes=[("Audio", "*.mp3 *.ogg *.wav *.flac"), ("All files", "*.*")])
+        if files:
+            self._add(files)
+
+    def add_link(self):
+        if self._dl_busy:
+            self.status("A download is already running.")
+            return
+        url = self.sd.askstring(
+            "Add from link",
+            "Paste a direct link to an audio file (.mp3 .ogg .wav .flac):",
+            parent=self.root)
+        if not url or not url.strip():
+            return
+        ok, result = check_link(url)
+        if not ok:
+            self.mb.showinfo(APP_NAME, result)
+            return
+        self._dl_busy = True
+        self.status_var.set("Downloading...")
+
+        def work():
+            try:
+                path = download_audio(
+                    result, DOWNLOAD_DIR,
+                    lambda done, total: self._dl_q.put(("progress", done, total)))
+                self._dl_q.put(("done", path))
+            except DownloadError as e:
+                self._dl_q.put(("error", str(e)))
+            except Exception as e:
+                self._dl_q.put(("error", "Download failed (%s)." % e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll_downloads(self):
+        while True:
+            try:
+                item = self._dl_q.get_nowait()
+            except queue.Empty:
+                return
+            if item[0] == "progress":
+                done, total = item[1], item[2]
+                if total > 0:
+                    text = "Downloading... %d%%" % min(100, done * 100 // total)
+                else:
+                    text = "Downloading... %.1f MB" % (done / 1048576.0)
+                self.status_var.set(text)
+            elif item[0] == "done":
+                self._dl_busy = False
+                self._add([item[1]])
+                self.status("Saved to %s" % os.path.dirname(item[1]), 8000)
+            else:
+                self._dl_busy = False
+                self.status_var.set("")
+                self.mb.showerror(APP_NAME, item[1])
+
+    def new_playlist(self):
+        name = self.sd.askstring("New playlist", "Playlist name:", parent=self.root)
+        if name is None:
+            return
+        if self.core.create_playlist(name):
+            self.view = name.strip()
+            self._refresh_nav()
+            self._refresh_list()
+        else:
+            self.mb.showinfo(APP_NAME, "That name is empty or already used.")
+
+    def delete_playlist(self):
+        if self.view is None:
+            self.status("Select a playlist first (the Library can't be deleted).")
+            return
+        if self.mb.askyesno(APP_NAME, "Delete playlist “%s”?\n"
+                                      "Your songs stay in the library." % self.view):
+            self.core.delete_playlist(self.view)
+            self.view = None
+            self._refresh_nav()
+            self._refresh_list()
+
+    # ---- lyrics --------------------------------------------------------------
+    def _change_lyrics_size(self, delta):
+        """Let listeners resize the lyrics text without reopening the panel."""
+        self._lyrics_font_size = max(8, min(28, self._lyrics_font_size + delta))
+        self.lyrics_text.configure(
+            font=(self.f_norm.actual("family"), self._lyrics_font_size, "bold"))
+
+    def _start_lyrics_resize(self, event):
+        self._lyrics_resize_start = event.x_root
+        self._lyrics_resize_width = self._lyrics_panel_width
+
+    def _drag_lyrics_resize(self, event):
+        # Dragging the divider left widens the lyrics panel; right narrows it.
+        delta = self._lyrics_resize_start - event.x_root
+        minimum = self._px(210)
+        maximum = min(self._px(620), int(self.root.winfo_width() * 0.55))
+        self._lyrics_panel_width = max(minimum, min(maximum, self._lyrics_resize_width + delta))
+        self.lyrics_panel.configure(width=self._lyrics_panel_width)
+        self.root.update_idletasks()
+
+    def close_lyrics(self):
+        if self._lyrics_job:
+            try:
+                self.root.after_cancel(self._lyrics_job)
+            except Exception:
+                pass
+            self._lyrics_job = None
+        self.lyrics_panel.grid_remove()
+        self.lyrics_sash.grid_remove()
+        self._lyrics_job = None
+
+    def open_lyrics(self):
+        """Show lyrics in the built-in right-side panel for the current/selected song."""
+        path = self.core.current() if self.loaded else None
+        if not path:
+            selected = self._selected_paths()
+            if selected:
+                path = selected[0]
+        if not path:
+            self.status("Play or select a song first to view its lyrics.")
+            return
+        self.lyrics_sash.grid(row=0, column=2, sticky="ns")
+        self.lyrics_panel.configure(width=self._lyrics_panel_width)
+        self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
+        self._lyrics_path = path
+        self._lyrics_lines = []
+        self._lyrics_last = -1
+        self._lyrics_request += 1
+        request_id = self._lyrics_request
+        info = self.core.info(path)
+        title, artist = info.get("title", ""), info.get("artist", "")
+        self.lyrics_title.configure(text=title + ("\n" + artist if artist else ""))
+        text = self.lyrics_text
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert("1.0", "Looking for lyrics…", "muted")
+        text.configure(state="disabled")
+
+        def show_result(result):
+            if request_id != self._lyrics_request or self._lyrics_path != path:
+                return
+            plain, synced, source = result
+            timed = parse_lrc(synced) if synced else []
+            display = timed if timed else [(None, line) for line in plain.splitlines()]
+            if not display:
+                display = [(None, "No lyrics were provided by the source.")]
+            self._lyrics_lines = display
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            for line_index, (stamp, line) in enumerate(display, start=1):
+                text.insert("end", (line or "♪") + "\n", ("normal",))
+                # Synced LRC lines are clickable: selecting one seeks playback
+                # directly to that line's timestamp. Plain lyrics have no timing
+                # metadata, so they remain readable but cannot be seek targets.
+                if stamp is not None:
+                    tag = "lyric_seek_%d" % line_index
+                    text.tag_add(tag, "%d.0" % line_index, "%d.end" % line_index)
+                    text.tag_configure(tag, underline=False)
+                    text.tag_bind(
+                        tag, "<Button-1>",
+                        lambda event, target=stamp, lyric_path=path:
+                            self._seek_from_lyrics(lyric_path, target))
+                    text.tag_bind(
+                        tag, "<Enter>",
+                        lambda _event: text.configure(cursor="hand2"))
+                    text.tag_bind(
+                        tag, "<Leave>",
+                        lambda _event: text.configure(cursor=""))
+            text.insert("end", "\nLyrics source: %s" % source, ("muted",))
+            if timed:
+                text.insert("end", "\nClick any lyric line to jump to that moment.", ("muted",))
+            else:
+                text.insert("end", "\nThese lyrics are not time-synced, so line seeking is unavailable.", ("muted",))
+            text.configure(state="disabled")
+            if timed:
+                self._update_lyrics_highlight(path)
+
+        def worker():
+            try:
+                result = fetch_lyrics(title, artist)
+                self.root.after(0, lambda: show_result(result))
+            except Exception as exc:
+                message = str(exc)
+                def show_error():
+                    if request_id != self._lyrics_request:
+                        return
+                    text.configure(state="normal")
+                    text.delete("1.0", "end")
+                    text.insert("1.0", message + "\n\nCheck your internet connection or try another song.", "muted")
+                    text.configure(state="disabled")
+                self.root.after(0, show_error)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _seek_from_lyrics(self, path, timestamp):
+        """Jump playback to a clicked timestamp in the synced lyrics panel."""
+        try:
+            target = max(0.0, float(timestamp))
+            if self.loaded and self.core.current() == path:
+                self._seek_to(target)
+            else:
+                # A song can be selected in the library before it is playing.
+                # Start that track at the clicked lyric rather than requiring a
+                # separate click on the bottom seek bar first.
+                self._play_path(path, target)
+            self.status("Jumped to %s." % fmt_time(target))
+        except Exception as exc:
+            self.status("Couldn't jump to that lyric: %s" % shorten(exc, 60))
+        return "break"
+
+    def _update_lyrics_highlight(self, path):
+        if (self._lyrics_path != path or not self._lyrics_lines
+                or not self.lyrics_panel.winfo_ismapped()):
+            return
+        timed = self._lyrics_lines
+        if timed[0][0] is None:
+            return
+        if self.loaded and self._lyrics_path == path:
+            pos = self.clock.position()
+            active = -1
+            for i, (stamp, _line) in enumerate(timed):
+                if stamp is not None and stamp <= pos:
+                    active = i
+                else:
+                    break
+            if active >= 0 and active != self._lyrics_last:
+                text = self.lyrics_text
+                text.configure(state="normal")
+                text.tag_remove("current", "1.0", "end")
+                text.tag_add("current", "%d.0" % (active + 1), "%d.end" % (active + 1))
+                text.see("%d.0" % (active + 1))
+                text.configure(state="disabled")
+                self._lyrics_last = active
+            self._lyrics_job = self.root.after(250, lambda: self._update_lyrics_highlight(path))
+
+    # ---- playback -----------------------------------------------------------
+    def _play_from_view(self, index):
+        path = self.core.start(self.view_paths, index)
+        if path:
+            self._play_path(path)
+
+    def _play_path(self, path, start=0.0):
+        tries = 0
+        limit = len(self.core.queue) + 1
+        while path is not None and tries <= limit:
+            try:
+                actual = self.audio.play(path, start)
+            except Exception as e:  # unreadable / missing / unsupported file
+                tries += 1
+                self.status("Skipped “%s”: %s" % (
+                    shorten(self.core.info(path)["title"], 40), shorten(e, 60)))
+                path = self.core.advance(auto=False)
+                start = 0.0
+                continue
+            m = self.core.info(path)
+            self.clock.start(actual)
+            self.started_at = time.monotonic()
+            self.loaded = True
+            self.paused = False
+            self.length = m["length"]
+            self.np_title.configure(text=shorten(m["title"], 26))
+            self.np_artist.configure(text=shorten(m["artist"], 32))
+            self._set_art(m["title"])
+            self.t_tot.configure(text=fmt_time(self.length) if self.length > 0 else "--:--")
+            self._time_text = ("", "")
+            self._refresh_buttons()
+            self._mark_playing()
+            if self._lyrics_path is not None and self.lyrics_panel.winfo_ismapped():
+                self.open_lyrics()
+            return
+        self._stop_all()
+        self.status("Nothing playable in this list.")
+
+    def _stop_all(self):
+        try:
+            self.audio.stop()
+        except Exception:
+            pass
+        self.clock.stop()
+        self.loaded = False
+        self.paused = False
+        self.length = 0.0
+        self.np_title.configure(text="Nothing playing")
+        self.np_artist.configure(text="")
+        self._set_art("")
+        self.t_cur.configure(text="0:00")
+        self.t_tot.configure(text="0:00")
+        self.seek.set(0.0)
+        self._refresh_buttons()
+        self._mark_playing()
+
+    def toggle_play(self):
+        if not self.loaded:
+            sel = self.tree.selection()
+            if sel:
+                self._play_from_view(int(sel[0]))
+            elif self.view_paths:
+                self._play_from_view(0)
+            return
+        if self.paused:
+            self.audio.resume()
+            self.clock.resume()
+            self.paused = False
+        else:
+            self.audio.pause()
+            self.clock.pause()
+            self.paused = True
+        self._refresh_buttons()
+
+    def next_track(self):
+        if self.core.order:
+            self._play_path(self.core.advance(auto=False))
+
+    def prev_track(self):
+        if not self.core.order:
+            return
+        if self.loaded and self.clock.position() > 3:
+            self._seek_to(0.0)
+            return
+        self._play_path(self.core.previous())
+
+    def toggle_shuffle(self):
+        self.core.toggle_shuffle()
+        self._refresh_buttons()
+
+    def cycle_repeat(self):
+        self.core.cycle_repeat()
+        self._refresh_buttons()
+
+    def _seek_to(self, sec):
+        path = self.core.current()
+        if not self.loaded or path is None:
+            return
+        was_paused = self.paused
+        try:
+            actual = self.audio.play(path, sec)
+        except Exception as e:
+            self.status("Can't seek: %s" % shorten(e, 60))
+            return
+        self.clock.start(actual)
+        self.started_at = time.monotonic()
+        if was_paused:
+            self.audio.pause()
+            self.clock.pause()
+
+    def _seek_drag(self, frac):
+        if self.length > 0:
+            self.t_cur.configure(text=fmt_time(frac * self.length))
+
+    def _seek_commit(self, frac):
+        if self.loaded and self.length > 0:
+            self._seek_to(min(frac * self.length, max(0.0, self.length - 0.5)))
+
+    def _key_seek(self, delta):
+        if self._typing() or not self.loaded or self.length <= 0:
+            return
+        target = self.clock.position() + delta
+        self._seek_to(min(max(0.0, target), max(0.0, self.length - 0.5)))
+
+    def _key_space(self, _event=None):
+        if self._typing():
+            return None
+        self.toggle_play()
+        return "break"
+
+    def _vol_scale(self, value):
+        frac = max(0.0, min(1.0, float(value) / 100.0))
+        self.core.volume = frac
+        self.audio.set_volume(frac)
+        self.vol_value.configure(text="%d%%" % round(frac * 100))
+
+    def _vol_drag(self, frac):
+        self.vol.set(round(frac * 100))
+        self._vol_scale(round(frac * 100))
+
+    def _vol_commit(self, frac):
+        self._vol_drag(frac)
+        self.core.save()
+
+    def _key_volume(self, delta):
+        v = min(1.0, max(0.0, self.core.volume + delta))
+        self.vol.set(round(v * 100))
+        self._vol_scale(round(v * 100))
+        self.core.save()
+
+    # ---- timer: updates the clock, detects the end of a song ------------------
+    def _tick(self):
+        try:
+            self._poll_downloads()
+            self._update()
+        except Exception as e:  # never let the timer die
+            self.status("Internal error: %s" % shorten(e, 80))
+        self.root.after(250, self._tick)
+
+    def _update(self):
+        if not self.loaded or self.paused:
+            return
+        if time.monotonic() - self.started_at > 0.6 and not self.audio.busy():
+            self._on_end()
+            return
+        pos = self.clock.position()
+        if self.length > 0:
+            pos = min(pos, self.length)
+        text = (fmt_time(pos), self.t_tot.cget("text"))
+        if text != self._time_text:
+            self._time_text = text
+            if not self.seek.dragging:
+                self.t_cur.configure(text=text[0])
+        if not self.seek.dragging:
+            self.seek.set(pos / self.length if self.length > 0 else 0.0)
+
+    def _on_end(self):
+        nxt = self.core.advance(auto=True)
+        if nxt is None:
+            self._stop_all()
+        else:
+            self._play_path(nxt)
+
+    # ---- run / close -------------------------------------------------------------
+    def run(self):
+        self.root.after(250, self._tick)
+        self.root.mainloop()
+
+    def _close(self):
+        try:
+            self.core.save()
+        finally:
+            self.audio.close()
+            self.root.destroy()
+
+
+# --------------------------------------------------------------------------
+def fatal(message):
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showerror(APP_NAME, message)
+        r.destroy()
+    except Exception:
+        print(message)
+    sys.exit(1)
+
+
+def main():
+    try:
+        import tkinter  # noqa: F401
+    except ImportError:
+        fatal("tkinter is missing.\nOn Ubuntu/Debian run:  sudo apt install python3-tk")
+    if sys.platform == "win32":  # sharper text on high-DPI screens
+        try:
+            import ctypes
+
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    try:
+        audio = Audio()
+    except ImportError:
+        fatal("The audio library is missing.\nRun:  pip install pygame-ce mutagen")
+    except Exception as e:
+        fatal("Could not open your audio device:\n%s" % e)
+    App(Core(), audio).run()
+
+
+if __name__ == "__main__":
+    main()
