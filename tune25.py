@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.2.7"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -867,6 +867,8 @@ class App:
         self._wallpaper_source = None
         self._wallpaper_label = None
         self._wallpaper_resize_job = None
+        self._wallpaper_photos = {}
+        self._lyrics_q = queue.Queue()
         self._load_appearance_settings()
         self._build()
         self._previous_palette = {key: globals()[key] for key in
@@ -875,6 +877,7 @@ class App:
         self.root.update_idletasks()
         self._apply_wallpaper_image()
         self.root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
+        self.root.after(100, self._poll_lyrics)
         self.audio.set_volume(self.core.volume)
         self.vol.set(round(self.core.volume * 100))
         self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
@@ -1055,20 +1058,25 @@ class App:
             return None
 
     def _apply_wallpaper_image(self):
-        """Load a personal image and paint it visibly into the player's hero banner."""
-        canvas = getattr(self, "wallpaper_background", None) or getattr(self, "wallpaper_banner", None)
+        """Load the selected image and paint every wallpaper surface."""
+        canvases = [
+            getattr(self, "wallpaper_background", None),
+            getattr(self, "wallpaper_banner", None),
+        ]
+        canvases = [canvas for canvas in canvases if canvas is not None]
         path = self.core.settings.get("custom_wallpaper", "")
         self._wallpaper_error = ""
         self._wallpaper_source = None
         self._wallpaper_backend = None
         self._wallpaper_photo = None
-        if canvas is None:
-            self._wallpaper_error = "Wallpaper banner is not ready."
+        self._wallpaper_photos = {}
+        if not canvases:
+            self._wallpaper_error = "Wallpaper surfaces are not ready."
             return False
-        canvas.delete("all")
-        canvas.configure(bg=BG)
-        if not path:
+        for canvas in canvases:
+            canvas.delete("all")
             canvas.configure(bg=BG)
+        if not path:
             return True
         if not os.path.isfile(path):
             self._wallpaper_error = "The saved wallpaper file can't be found."
@@ -1087,7 +1095,7 @@ class App:
                     if not native_path:
                         raise RuntimeError(
                             "This image needs Pillow or Windows image conversion. "
-                            "Use PNG/GIF or update the tune25 launcher to install Pillow."
+                            "Run the tune25 launcher so Pillow can be installed."
                         )
                     self._wallpaper_source = self.tk.PhotoImage(file=native_path)
                 self._wallpaper_backend = "tk"
@@ -1096,41 +1104,44 @@ class App:
         except Exception as exc:
             self._wallpaper_source = None
             self._wallpaper_photo = None
+            self._wallpaper_photos = {}
             self._wallpaper_error = "Wallpaper could not be opened: %s" % shorten(exc, 115)
-            canvas.delete("all")
-            canvas.configure(bg=BG)
+            for canvas in canvases:
+                canvas.delete("all")
+                canvas.configure(bg=BG)
             return False
 
     def _render_wallpaper_image(self):
-        canvas = getattr(self, "wallpaper_background", None) or getattr(self, "wallpaper_banner", None)
-        if canvas is None or self._wallpaper_source is None:
+        """Render the same cover-scaled wallpaper into both background canvases."""
+        if self._wallpaper_source is None:
             return
+        canvases = [
+            getattr(self, "wallpaper_background", None),
+            getattr(self, "wallpaper_banner", None),
+        ]
+        photos = {}
         try:
-            width = max(1, self.root.winfo_width() if canvas is getattr(self, "wallpaper_background", None) else canvas.winfo_width())
-            height = max(1, self.root.winfo_height() if canvas is getattr(self, "wallpaper_background", None) else canvas.winfo_height())
-            canvas.delete("all")
-            if self._wallpaper_backend == "pillow":
-                from PIL import Image, ImageTk, ImageOps
-                resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
-                image = ImageOps.fit(self._wallpaper_source, (width, height), method=resampling)
-                self._wallpaper_photo = ImageTk.PhotoImage(image)
-            else:
-                photo = self._wallpaper_source
-                sw, sh = photo.width(), photo.height()
-                # Cover the banner without distorting the original aspect ratio.
-                if sw >= width and sh >= height:
-                    divisor = max(1, int(min(sw / max(1, width), sh / max(1, height))))
+            for canvas in canvases:
+                if canvas is None or not canvas.winfo_exists():
+                    continue
+                width = max(1, canvas.winfo_width())
+                height = max(1, canvas.winfo_height())
+                if self._wallpaper_backend == "pillow":
+                    from PIL import Image, ImageTk, ImageOps
+                    resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+                    image = ImageOps.fit(self._wallpaper_source, (width, height), method=resampling)
+                    photo = ImageTk.PhotoImage(image)
+                else:
+                    photo = self._wallpaper_source
+                    sw, sh = photo.width(), photo.height()
+                    divisor = max(1, int(min(sw / width, sh / height)))
                     if divisor > 1:
                         photo = photo.subsample(divisor, divisor)
-                else:
-                    grow = max(1, int(max(width / max(1, sw), height / max(1, sh)) + 0.999))
-                    if grow > 1:
-                        photo = photo.zoom(grow, grow)
-                self._wallpaper_photo = photo
-            # Display the selected wallpaper without dimming, tint, theme,
-            # accent stripe, text, or decorative overlays.
-            canvas.create_image(width // 2, height // 2,
-                                image=self._wallpaper_photo, anchor="center")
+                canvas.delete("all")
+                canvas.create_image(width // 2, height // 2, image=photo, anchor="center")
+                photos[str(canvas)] = photo
+            self._wallpaper_photos = photos
+            self._wallpaper_photo = next(iter(photos.values()), None)
         except Exception as exc:
             self._wallpaper_error = "Wallpaper preview failed: %s" % shorten(exc, 100)
 
@@ -2512,7 +2523,22 @@ class App:
         self.lyrics_panel.configure(width=self._lyrics_panel_width)
         self.root.update_idletasks()
 
+    def _poll_lyrics(self):
+        """Run lyric UI updates on Tk's main thread, never from the network worker."""
+        try:
+            while True:
+                callback = self._lyrics_q.get_nowait()
+                try:
+                    callback()
+                except Exception as exc:
+                    self.status("Lyrics display error: %s" % shorten(exc, 70), 7000)
+        except queue.Empty:
+            pass
+        if self.root.winfo_exists():
+            self.root.after(100, self._poll_lyrics)
+
     def close_lyrics(self):
+        self._lyrics_request += 1
         if self._lyrics_job:
             try:
                 self.root.after_cancel(self._lyrics_job)
@@ -2631,17 +2657,17 @@ class App:
         def worker():
             try:
                 result = fetch_lyrics(title, artist)
-                self.root.after(0, lambda: show_result(result))
+                self._lyrics_q.put(lambda result=result: show_result(result))
             except Exception as exc:
                 message = str(exc)
                 def show_error():
-                    if request_id != self._lyrics_request:
+                    if request_id != self._lyrics_request or self._lyrics_path != path:
                         return
                     text.configure(state="normal")
                     text.delete("1.0", "end")
                     text.insert("1.0", message + "\n\nCheck your internet connection or try another song.", "muted")
                     text.configure(state="disabled")
-                self.root.after(0, show_error)
+                self._lyrics_q.put(show_error)
         threading.Thread(target=worker, daemon=True).start()
 
     def _seek_from_lyrics(self, path, timestamp):
