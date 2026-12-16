@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.1.0"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -820,6 +820,12 @@ class App:
         self.root = tk.Tk()
         self._load_appearance_settings()
         self._build()
+        self._previous_palette = {key: globals()[key] for key in
+                                  ("BG", "PANEL", "SIDE", "BAR", "FIELD", "SEL",
+                                   "HOVER", "NAV_SEL", "FG", "MUTED", "ACCENT")}
+        self._wallpaper_photo = None
+        self._wallpaper_label = None
+        self._apply_wallpaper_image()
         self.audio.set_volume(self.core.volume)
         self.vol.set(round(self.core.volume * 100))
         self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
@@ -945,6 +951,35 @@ class App:
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
+    def _apply_wallpaper_image(self):
+        """Show a user-selected wallpaper behind the lightweight Tk interface."""
+        path = self.core.settings.get("custom_wallpaper", "")
+        try:
+            if self._wallpaper_label is not None:
+                self._wallpaper_label.destroy()
+                self._wallpaper_label = None
+            self._wallpaper_photo = None
+            if not path or not os.path.isfile(path):
+                return
+            try:
+                photo = self.tk.PhotoImage(file=path)
+            except Exception:
+                try:
+                    from PIL import Image, ImageTk
+                    image = Image.open(path).convert("RGB")
+                    photo = ImageTk.PhotoImage(image)
+                except Exception as exc:
+                    self.status("Wallpaper couldn't be loaded. Use PNG or GIF (JPG needs Pillow).", 7000)
+                    return
+            self._wallpaper_photo = photo
+            label = self.tk.Label(self.root, image=photo, bd=0, highlightthickness=0)
+            label.place(x=0, y=0, relwidth=1, relheight=1)
+            label.lower()
+            self._wallpaper_label = label
+        except Exception:
+            self._wallpaper_photo = None
+            self._wallpaper_label = None
+
     def _apply_appearance_live(self):
         """Apply saved appearance to the running player without restarting."""
         old = getattr(self, "_previous_palette", {})
@@ -990,6 +1025,11 @@ class App:
             self.tree.tag_configure("hover", background=HOVER)
             self.tree.tag_configure("playing", foreground=ACCENT)
             self.tree.tag_configure("heart_hover", foreground=FG)
+        except Exception:
+            pass
+        try:
+            self.root.configure(bg=BG)
+            self._apply_wallpaper_image()
         except Exception:
             pass
         self._previous_palette = new
@@ -1063,7 +1103,7 @@ class App:
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
         theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
-        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
+        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))\n        custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
         accent_v = tk.StringVar(value=cfg.get("accent", ACCENT))
@@ -1137,6 +1177,35 @@ class App:
             wall_grid.grid_columnconfigure(i%4, weight=1)
             wall_buttons[key] = btn
         set_wallpaper(wallpaper_v.get() if wallpaper_v.get() in wall_buttons else "default")
+        custom_row = tk.Frame(wallpaper_box, bg=PANEL)
+        custom_row.pack(fill="x", pady=(12, 0))
+        custom_name = tk.Label(custom_row,
+                               text=(os.path.basename(custom_wallpaper_v.get())
+                                     if custom_wallpaper_v.get() else "No custom image selected"),
+                               bg=PANEL, fg=MUTED, font=("Segoe UI", 9),
+                               anchor="w")
+        custom_name.pack(side="left", fill="x", expand=True)
+        def choose_wallpaper():
+            path = filedialog.askopenfilename(
+                parent=win, title="Choose a tune25 wallpaper",
+                filetypes=[("Wallpaper images", "*.png *.gif *.jpg *.jpeg *.bmp"),
+                           ("PNG images", "*.png"), ("GIF images", "*.gif"),
+                           ("All files", "*.*")]
+            )
+            if path:
+                custom_wallpaper_v.set(path)
+                custom_name.configure(text=os.path.basename(path), fg=ACCENT)
+        def clear_wallpaper():
+            custom_wallpaper_v.set("")
+            custom_name.configure(text="No custom image selected", fg=MUTED)
+        tk.Button(custom_row, text="＋  Choose image", command=choose_wallpaper,
+                  bg=FIELD, fg=FG, activebackground=SEL, activeforeground=FG,
+                  relief="flat", bd=0, cursor="hand2",
+                  font=("Segoe UI", 9, "bold"), padx=12, pady=9).pack(side="right", padx=(6, 0))
+        tk.Button(custom_row, text="Remove", command=clear_wallpaper,
+                  bg=FIELD, fg=MUTED, activebackground=SEL, activeforeground=FG,
+                  relief="flat", bd=0, cursor="hand2",
+                  font=("Segoe UI", 9), padx=10, pady=9).pack(side="right")
 
         section("03   /   INTERFACE")
         type_box = card("Typography & scale",
