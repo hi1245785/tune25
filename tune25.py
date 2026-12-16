@@ -1354,13 +1354,18 @@ class App:
             ("emerald", "EMERALD", "#06130F", "#54E6A5", "#0D211A"),
         ]
         theme_tiles = {}
+        theme_palette = {key: (base, accent, surface) for key, _label, base, accent, surface in theme_names}
         def paint_theme_tiles():
             for key, tile in theme_tiles.items():
+                base, accent, surface = theme_palette[key]
                 chosen = theme_v.get() == key
                 tile.configure(
-                    bg=("#202020" if key == "omega" else "#20283B") if chosen else PANEL,
-                    highlightbackground=("#FFFFFF" if key == "omega" else "#9B7BFF") if chosen else FIELD,
-                    highlightthickness=2 if chosen else 1,
+                    bg=base if chosen else surface,
+                    fg=accent,
+                    activebackground=base,
+                    activeforeground=accent,
+                    highlightbackground=accent if chosen else base,
+                    highlightthickness=3 if chosen else 1,
                     text=("✓  " if chosen else "     ") + next(x[1] for x in theme_names if x[0] == key)
                 )
         def choose_theme(key):
@@ -1369,11 +1374,11 @@ class App:
             selected_theme_label.configure(text="Selected: " + key.upper())
         for index, (key, label, base, accent, surface) in enumerate(theme_names):
             tile = tk.Button(theme_grid, text=label, command=lambda k=key: choose_theme(k),
-                             bg=PANEL, fg=("#FFFFFF" if key == "omega" else FG),
-                             activebackground=surface, activeforeground=("#FFFFFF" if key == "omega" else FG),
+                             bg=surface, fg=accent,
+                             activebackground=base, activeforeground=accent,
                              relief="flat", bd=0, cursor="hand2",
                              font=("Segoe UI", 10, "bold"), padx=14, pady=17,
-                             highlightthickness=1, highlightbackground=FIELD)
+                             highlightthickness=1, highlightbackground=base)
             tile.grid(row=index // 3, column=index % 3, sticky="ew",
                       padx=(0, 9), pady=(0, 9))
             theme_tiles[key] = tile
