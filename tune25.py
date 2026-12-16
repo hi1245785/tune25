@@ -1764,6 +1764,7 @@ class App:
         self.lyrics_artist.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
         next_card = tk.Frame(self.lyrics_panel, bg=PANEL, padx=12, pady=8,
                              highlightthickness=1, highlightbackground=FIELD)
+        self.lyrics_next_card = next_card
         next_card.grid(row=4, column=0, sticky="ew", padx=12, pady=(0, 8))
         tk.Label(next_card, text="UP NEXT", bg=PANEL, fg=ACCENT,
                  font=self.f_small).pack(anchor="w")
@@ -2589,6 +2590,29 @@ class App:
         self.lyrics_sash.grid_remove()
         self._lyrics_job = None
 
+    def open_showcase(self):
+        """Show album artwork and the next track, leaving the lyrics area blank."""
+        path = self.core.current() if self.loaded else None
+        if not path:
+            return
+        self.lyrics_sash.grid(row=0, column=2, sticky="ns")
+        self.lyrics_panel.configure(width=self._lyrics_panel_width)
+        self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
+        info = self.core.info(path)
+        title, artist = info.get("title", ""), info.get("artist", "")
+        self.lyrics_song.configure(text=title or os.path.basename(path))
+        self.lyrics_artist.configure(text=artist or "Unknown artist")
+        self._set_lyrics_cover(path, title)
+        self._refresh_queue_preview()
+        self.lyrics_cover.grid()
+        self.lyrics_song.grid()
+        self.lyrics_artist.grid()
+        self.lyrics_next_card.grid()
+        self.lyrics_text.configure(state="normal")
+        self.lyrics_text.delete("1.0", "end")
+        self.lyrics_text.configure(state="disabled")
+        self._lyrics_path = path
+
     def open_lyrics(self, show_up_next=False):
         """Show lyrics in the right panel, optionally keeping the up-next card visible."""
         path = self.core.current() if self.loaded else None
@@ -2616,11 +2640,13 @@ class App:
             self.lyrics_cover.grid()
             self.lyrics_song.grid()
             self.lyrics_artist.grid()
+            self.lyrics_next_card.grid()
             self.lyrics_text.grid()
         else:
             self.lyrics_cover.grid_remove()
             self.lyrics_song.grid_remove()
             self.lyrics_artist.grid_remove()
+            self.lyrics_next_card.grid_remove()
             self.lyrics_text.grid()
         self._refresh_queue_preview()
         self.lyrics_cover.grid()
@@ -2762,8 +2788,7 @@ class App:
             self._time_text = ("", "")
             self._refresh_buttons()
             self._mark_playing()
-            if self._lyrics_path is not None and self.lyrics_panel.winfo_ismapped():
-                self.open_lyrics()
+            self.open_showcase()
             return
         self._stop_all()
         self.status("Nothing playable in this list.")
