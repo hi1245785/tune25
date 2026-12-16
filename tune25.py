@@ -1134,9 +1134,14 @@ class App:
                 else:
                     photo = self._wallpaper_source
                     sw, sh = photo.width(), photo.height()
-                    divisor = max(1, int(min(sw / width, sh / height)))
-                    if divisor > 1:
-                        photo = photo.subsample(divisor, divisor)
+                    if sw >= width and sh >= height:
+                        divisor = max(1, int(min(sw / width, sh / height)))
+                        if divisor > 1:
+                            photo = photo.subsample(divisor, divisor)
+                    else:
+                        grow = max(1, int(max(width / max(1, sw), height / max(1, sh)) + 0.999))
+                        if grow > 1:
+                            photo = photo.zoom(grow, grow)
                 canvas.delete("all")
                 canvas.create_image(width // 2, height // 2, image=photo, anchor="center")
                 photos[str(canvas)] = photo
