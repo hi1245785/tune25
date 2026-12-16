@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -54,17 +54,17 @@ CT_EXT = {
 }
 
 # colours
-BG = "#070B16"
-PANEL = "#10182A"
-SIDE = "#0A1222"
-BAR = "#080E1B"
-FIELD = "#18263D"
-SEL = "#263B59"
-HOVER = "#1B2D47"
-NAV_SEL = "#17364C"
-FG = "#F3F8FF"
-MUTED = "#91A5C0"
-ACCENT = "#65F4FF"
+BG = "#080A16"
+PANEL = "#121A30"
+SIDE = "#0B1122"
+BAR = "#090E1D"
+FIELD = "#1B2945"
+SEL = "#2A3E68"
+HOVER = "#1C3152"
+NAV_SEL = "#1C3158"
+FG = "#F5F7FF"
+MUTED = "#9BAAC7"
+ACCENT = "#9B7BFF"
 
 
 # --------------------------------------------------------------------------
@@ -1022,12 +1022,12 @@ class App:
         cfg = self.core.settings
         # Fixed tune25 palette; wallpapers never change theme colours.
         # New tune25 studio palette: deep navy, electric cyan and cool glass-like surfaces.
-        BG, PANEL, SIDE, BAR = "#070B16", "#10182A", "#0A1222", "#080E1B"
-        FIELD, SEL, HOVER, NAV_SEL = "#18263D", "#263B59", "#1B2D47", "#17364C"
-        FG, MUTED = "#F3F8FF", "#91A5C0"
-        saved_accent = str(cfg.get("accent", "#65F4FF")).strip()
-        if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8"):
-            saved_accent = "#65F4FF"
+        BG, PANEL, SIDE, BAR = "#080A16", "#121A30", "#0B1122", "#090E1D"
+        FIELD, SEL, HOVER, NAV_SEL = "#1B2945", "#2A3E68", "#1C3152", "#1C3158"
+        FG, MUTED = "#F5F7FF", "#9BAAC7"
+        saved_accent = str(cfg.get("accent", "#9B7BFF")).strip()
+        if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff"):
+            saved_accent = "#9B7BFF"
             cfg["accent"] = saved_accent
         ACCENT = saved_accent or "#65F4FF"
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
@@ -1468,9 +1468,9 @@ class App:
     def _button(self, parent, text, command, bg, width=None, anchor="center"):
         tk = self.tk
         b = tk.Label(parent, text=text, bg=bg, fg=FG, font=self.f_bold,
-                     padx=15, pady=10, cursor="hand2", anchor=anchor,
-                     highlightthickness=1, highlightbackground=SEL,
-                     highlightcolor=ACCENT)
+                     padx=16, pady=11, cursor="hand2", anchor=anchor,
+                     highlightthickness=1, highlightbackground="#29395C",
+                     highlightcolor=ACCENT, relief="flat", bd=0)
         if width:
             b.configure(width=width)
 
@@ -1605,8 +1605,8 @@ class App:
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, borderwidth=0, rowheight=px(62), font=self.f_norm, relief="flat",
-                     padding=(8, 7))
+                     foreground=FG, borderwidth=0, rowheight=px(78), font=self.f_norm, relief="flat",
+                     padding=(10, 9))
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
         st.configure("Treeview.Heading", background=FIELD, foreground=ACCENT,
@@ -1617,8 +1617,8 @@ class App:
 
         self.tree = ttk.Treeview(main, columns=("n", "title", "artist", "time", "heart"),
                                  show="tree headings", selectmode="extended")
-        self.tree.heading("#0", text="ALBUM", anchor="w")
-        self.tree.column("#0", width=px(58), minwidth=px(58), stretch=False, anchor="center")
+        self.tree.heading("#0", text="ART / RANK", anchor="w")
+        self.tree.column("#0", width=px(82), minwidth=px(82), stretch=False, anchor="center")
         for col, text, width, anchor, stretch in (
             ("n", "#", 44, "e", False),
             ("title", "Title", 340, "w", True),
@@ -1629,7 +1629,7 @@ class App:
             self.tree.heading(col, text=text, anchor=anchor)
             self.tree.column(col, width=px(width), anchor=anchor, stretch=stretch)
         self.tree.tag_configure("hover", background=HOVER)
-        self.tree.tag_configure("playing", foreground=ACCENT)
+        self.tree.tag_configure("playing", foreground=ACCENT, background="#17233D")
         self.tree.tag_configure("heart_hover", foreground="#EED7F4")
         self.tree.tag_configure("heart_liked", foreground="#FF6B9D")
         sb = ttk.Scrollbar(main, orient="vertical", command=self.tree.yview)
@@ -1870,18 +1870,13 @@ class App:
             liked = p in self.core.playlists.get(self.liked_playlist, [])
             heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
             title_text = m["title"]
-            streams = self._song_stream_count(m)
-            rarity = self._song_rarity(streams)
-            # A compact coloured rarity marker plus the requested #1 pill.
-            pill_icon = {
-                "COMMON": "🟩", "COOL": "🟦", "RARE": "🩷",
-                "EPIC": "🟪", "LEGENDARY": "🟨",
-            }.get(rarity, "🟩")
-            title_text = pill_icon + "  ⟦#1⟧  " + title_text
-
-            cover = self._cover_photo(p, self._px(38))
+            rarity = self._song_rarity(self._song_stream_count(m))
+            # Raster artwork badge: a coloured rounded pill with #1, not emoji text.
+            cover = self._library_badge_photo(p, title_text, self._px(54), rarity)
             if cover is None:
-                cover = self._generated_cover(title_text, self._px(38))
+                cover = self._cover_photo(p, self._px(54))
+                if cover is None:
+                    cover = self._generated_cover(title_text, self._px(54))
             self.tree.insert("", "end", iid=str(i), image=cover,
                              values=(i + 1, title_text, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
@@ -2039,6 +2034,45 @@ class App:
             box = draw.textbbox((0, 0), letter, font=font)
             draw.text(((size - (box[2] - box[0])) // 2, (size - (box[3] - box[1])) // 2),
                       letter, fill="#FFFFFF", font=font)
+            return ImageTk.PhotoImage(image)
+        except Exception:
+            return None
+
+    def _library_badge_photo(self, path, title, size, rarity):
+        """Create album art with a genuinely coloured, rounded #1 badge."""
+        try:
+            from PIL import Image, ImageDraw, ImageFont, ImageTk, ImageOps
+            raw = embedded_cover_bytes(path) if path and os.path.isfile(path) else None
+            if raw:
+                base = Image.open(io.BytesIO(raw)).convert("RGB")
+            else:
+                base = Image.new("RGB", (size, size), art_color(title or "tune25"))
+                d = ImageDraw.Draw(base)
+                d.ellipse((size * .18, size * .18, size * .82, size * .82), fill="#FFFFFF")
+            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            base = ImageOps.fit(base, (size, size), method=resampling)
+            badge_h = self._px(18)
+            image = Image.new("RGB", (size, size + badge_h), BG)
+            image.paste(base, (0, 0))
+            draw = ImageDraw.Draw(image)
+            colors = {
+                "COMMON": "#35D39A", "COOL": "#45B8FF", "RARE": "#FF78B7",
+                "EPIC": "#B18CFF", "LEGENDARY": "#FFC857",
+            }
+            color = colors.get(rarity, "#35D39A")
+            pad = max(2, self._px(3))
+            top = size + self._px(2)
+            draw.rounded_rectangle((pad, top, size - pad, size + badge_h - 1),
+                                   radius=max(3, self._px(5)), fill=color)
+            try:
+                font = ImageFont.truetype("segoeuib.ttf", max(8, self._px(9)))
+            except Exception:
+                font = ImageFont.load_default()
+            label = "#1"
+            box = draw.textbbox((0, 0), label, font=font)
+            draw.text(((size - (box[2] - box[0])) / 2,
+                       top + (badge_h - (box[3] - box[1])) / 2 - box[1]),
+                      label, fill="#111426", font=font)
             return ImageTk.PhotoImage(image)
         except Exception:
             return None
