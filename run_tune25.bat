@@ -9,7 +9,7 @@ if %errorlevel%==0 (
     set "PY=python"
 )
 echo Checking tune25 requirements...
-%PY% -m pip install --disable-pip-version-check pygame-ce mutagen
+%PY% -m pip install --disable-pip-version-check pygame-ce mutagen pillow
 if errorlevel 1 (
     echo.
     echo Could not install the required packages. Make sure Python and pip are installed.
