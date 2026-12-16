@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -830,8 +830,8 @@ class App:
         if not self.core.library:
             self.status("Welcome! Click “Add folder” to load your music.", 20000)
 
-    def check_for_updates(self, automatic=False):
-        """Check the official GitHub branch for a newer tune25 commit."""
+    def check_for_updates(self, automatic=False, force=False):
+        """Check for a newer release, or force-reinstall the current release."""
         if getattr(self, "_update_checking", False):
             return
         self._update_checking = True
@@ -845,7 +845,7 @@ class App:
                 )
                 with urllib.request.urlopen(req, timeout=12) as response:
                     latest_version = response.read().decode("utf-8").strip()
-                if latest_version and latest_version != APP_VERSION:
+                if latest_version and (force or latest_version != APP_VERSION):
                     result = latest_version
             except Exception as exc:
                 error = str(exc)
@@ -854,15 +854,24 @@ class App:
                 self._update_checking = False
                 if result:
                     self._available_update = result
-                    if self.mb.askyesno(
-                        "Update available",
-                        "A newer version of tune25 is available.\n\nUpdate now? Your library and settings will be kept.",
-                        parent=self.root,
-                    ):
+                    if force:
+                        title = "Force update?"
+                        message = (
+                            f"Force-reinstall tune25 v{result}?\\n\\n"
+                            "This downloads the current GitHub release even if tune25 already says it is up to date. "
+                            "Your library and settings will be kept."
+                        )
+                    else:
+                        title = "Update available"
+                        message = (
+                            "A newer version of tune25 is available.\\n\\n"
+                            "Update now? Your library and settings will be kept."
+                        )
+                    if self.mb.askyesno(title, message, parent=self.root):
                         self.install_update()
                 elif not automatic:
                     if error:
-                        self.mb.showerror("Update check failed", "Couldn't check for updates.\n" + error, parent=self.root)
+                        self.mb.showerror("Update check failed", "Couldn't check for updates.\\n" + error, parent=self.root)
                     else:
                         self.mb.showinfo("tune25 is up to date", "You're already using the latest version.", parent=self.root)
             try:
@@ -871,6 +880,10 @@ class App:
                 pass
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def force_update(self):
+        """Reinstall the latest published source even when the version number matches."""
+        self.check_for_updates(force=True)
 
     def install_update(self):
         """Stage a verified source download, then replace the script after exit."""
@@ -1229,6 +1242,8 @@ class App:
         self._button(side, "New playlist", self.new_playlist, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "↻  Check for updates", self.check_for_updates, SIDE, anchor="w"
+                     ).pack(side="bottom", fill="x", padx=8, pady=1)
+        self._button(side, "⚡  Force update?", self.force_update, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=1)
         self._button(side, "⚙  Settings", self.open_settings, SIDE, anchor="w"
                      ).pack(side="bottom", fill="x", padx=8, pady=(1, 10))
