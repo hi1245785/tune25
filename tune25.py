@@ -1144,7 +1144,8 @@ class App:
             self._wallpaper_error = "Wallpaper preview failed: %s" % shorten(exc, 100)
 
     def _schedule_wallpaper_resize(self, event=None):
-        if event is not None and event.widget is not self.root:
+        allowed = (self.root, getattr(self, "wallpaper_banner", None))
+        if event is not None and event.widget not in allowed:
             return
         if self._wallpaper_source is None:
             return
@@ -1605,6 +1606,7 @@ class App:
         self.wallpaper_banner = tk.Canvas(head, bg=BG, highlightthickness=0, bd=0)
         self.wallpaper_banner.place(x=0, y=0, relwidth=1, relheight=1)
         self.wallpaper_banner.lower()
+        self.wallpaper_banner.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         titles = tk.Frame(head, bg=BG)
         titles.pack(side="left")
         self.title_var = tk.StringVar()
