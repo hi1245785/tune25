@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.2.6"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1015,38 +1015,15 @@ class App:
     def _load_appearance_settings(self):
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
         cfg = self.core.settings
-        theme = cfg.get("theme", "cyber")
-        palettes = {
-            "cyber": ("#090611", "#160F24", "#100A1B", "#0D0817", "#24172F", "#3A214B", "#2E1A3E", "#351743", "#FFF4FF", "#B9A7C9"),
-            "midnight": ("#090817", "#15132B", "#0D0D20", "#0A0A19", "#201D3B", "#39305F", "#2A254A", "#342B61", "#F5F1FF", "#A9A4C7"),
-            "aurora": ("#061014", "#0D1F29", "#08171F", "#07131B", "#15313D", "#245163", "#1A3D4B", "#1D4B5C", "#E8FBFF", "#91B8C5"),
-            "dark": ("#0B0B0E", "#17171D", "#101015", "#0C0C11", "#25252D", "#444451", "#33333D", "#3D3D4B", "#F7F5FA", "#AAA7B5"),
-            "light": ("#F4EFF8", "#FFFFFF", "#E8DFF0", "#F7F1FA", "#E8DDF0", "#D6BDE8", "#E9DDF0", "#E0C9EF", "#21132B", "#74627F"),
-            "amoled": ("#000000", "#09070D", "#030205", "#050307", "#17121B", "#33213D", "#24172D", "#35133F", "#FFF7FF", "#AFA0B5"),
-        }
-        BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED = palettes.get(theme, palettes["cyber"])
+        # Fixed tune25 palette; wallpapers never change theme colours.
+        BG, PANEL, SIDE, BAR = "#090611", "#160F24", "#100A1B", "#0D0817"
+        FIELD, SEL, HOVER, NAV_SEL = "#24172F", "#3A214B", "#2E1A3E", "#351743"
+        FG, MUTED = "#FFF4FF", "#B9A7C9"
         saved_accent = str(cfg.get("accent", "#FF54C8")).strip()
         if saved_accent.lower() in ("#72f2dc", "#72f2dcff"):
             saved_accent = "#FF54C8"
             cfg["accent"] = saved_accent
         ACCENT = saved_accent or "#FF54C8"
-        wallpaper_path = cfg.get("custom_wallpaper", "")
-        if cfg.get("match_wallpaper_theme") and wallpaper_path and os.path.isfile(wallpaper_path):
-            try:
-                from PIL import Image
-                sample = Image.open(wallpaper_path).convert("RGB")
-                sample.thumbnail((96, 96))
-                colour = sample.quantize(colors=5).convert("RGB").getpixel((sample.width // 2, sample.height // 2))
-                hue, sat, val = colorsys.rgb_to_hsv(*(c / 255.0 for c in colour))
-                def tint(v, saturation=0.36):
-                    rr, gg, bb = colorsys.hsv_to_rgb(hue, saturation, v)
-                    return "#%02X%02X%02X" % (int(rr * 255), int(gg * 255), int(bb * 255))
-                ACCENT = tint(0.98, 0.54)
-                BG, PANEL, SIDE, BAR = tint(0.075), tint(0.13), tint(0.085), tint(0.055)
-                FIELD, SEL, HOVER, NAV_SEL = tint(0.20), tint(0.29), tint(0.24), tint(0.26)
-                FG, MUTED = "#FFF9FF", "#C8C0D0"
-            except Exception:
-                pass
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -1150,16 +1127,10 @@ class App:
                     if grow > 1:
                         photo = photo.zoom(grow, grow)
                 self._wallpaper_photo = photo
+            # Display the selected wallpaper without dimming, tint, theme,
+            # accent stripe, text, or decorative overlays.
             canvas.create_image(width // 2, height // 2,
                                 image=self._wallpaper_photo, anchor="center")
-            canvas.create_rectangle(0, 0, width, height, fill=BG,
-                                    stipple="gray50", outline="")
-            canvas.create_rectangle(0, height - 4, width, height,
-                                    fill=ACCENT, outline="")
-            canvas.create_text(width - 20, height - 17,
-                               text="YOUR SOUND. YOUR WORLD.",
-                               fill=FG, anchor="e",
-                               font=("Segoe UI", 8, "bold"))
         except Exception as exc:
             self._wallpaper_error = "Wallpaper preview failed: %s" % shorten(exc, 100)
 
@@ -1304,9 +1275,7 @@ class App:
         canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
-        theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
-        match_wallpaper_theme_v = tk.BooleanVar(value=bool(cfg.get("match_wallpaper_theme", False)))
-        wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
+        wallpaper_v = tk.StringVar(value="custom" if cfg.get("custom_wallpaper") else "default")
         custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
@@ -1326,43 +1295,13 @@ class App:
                      justify="left").pack(anchor="w", pady=(4, 14))
             return box
 
-        section("01   /   VISUAL IDENTITY")
-        themes = [
-            ("cyber", "VIOLET POP", "#FF54C8"),
-            ("midnight", "AFTER HOURS", "#A98BFF"),
-            ("aurora", "CHROME DREAM", "#63E5FF"),
-            ("dark", "BLACKOUT", "#B8FF5C"),
-            ("light", "MILK GLASS", "#7252D8"),
-            ("amoled", "PURE INK", "#FF7A9D")
-        ]
-        theme_box = card("Choose your atmosphere",
-                         "Pick a palette for your player. Your selection is saved with your settings.")
-        grid = tk.Frame(theme_box, bg=PANEL)
-        grid.pack(fill="x")
-        theme_buttons = {}
-        def set_theme(name):
-            theme_v.set(name)
-            for key, btn in theme_buttons.items():
-                btn.configure(bg=SEL if key == name else PANEL,
-                              fg=FG if key == name else MUTED,
-                              highlightbackground=ACCENT if key == name else FIELD)
-        for i, (key, label, tint) in enumerate(themes):
-            cell = tk.Frame(grid, bg=PANEL)
-            cell.grid(row=i//3, column=i%3, sticky="ew", padx=4, pady=4)
-            grid.grid_columnconfigure(i%3, weight=1)
-            btn = tk.Button(cell, text="●  " + label, command=lambda k=key: set_theme(k),
-                            bg=PANEL, fg=MUTED, activebackground=SEL, activeforeground=FG,
-                            relief="flat", bd=0, cursor="hand2", anchor="w",
-                            font=("Segoe UI", 9, "bold"), padx=10, pady=11,
-                            highlightthickness=1, highlightbackground=FIELD)
-            btn.pack(fill="x")
-            tk.Frame(cell, bg=tint, height=3).pack(fill="x", padx=1)
-            theme_buttons[key] = btn
-        set_theme(theme_v.get() if theme_v.get() in theme_buttons else "cyber")
+        section("01   /   ACCENT")
+        card("One interface. Your accent.",
+             "tune25 keeps its original dark interface. Change the accent colour only; wallpapers never recolour or replace the interface.")
 
         section("02   /   ENVIRONMENT")
         wallpaper_box = card("Your own wallpaper",
-                             "Choose any image you love. It is copied into tune25 and shown across the player header.")
+                             "Your image fills the app background without a dim layer, colour tint, theme overlay, or decorative text.")
         wallpapers = [("default", "NO IMAGE"), ("ocean", "DEEP OCEAN"),
                       ("purple", "VIOLET HAZE"), ("forest", "FOREST"),
                       ("rose", "ROSE DUSK"), ("slate", "SLATE"),
@@ -1401,9 +1340,7 @@ class App:
             )
             if path:
                 custom_wallpaper_v.set(path)
-                match = self.mb.askyesno("Match your theme?",
-                    "Do you want tune25's theme to match the colours of this wallpaper?", parent=win)
-                match_wallpaper_theme_v.set(bool(match))
+                wallpaper_v.set("custom")
                 custom_name.configure(text=os.path.basename(path), fg=ACCENT)
         def clear_wallpaper():
             custom_wallpaper_v.set("")
@@ -1412,10 +1349,8 @@ class App:
                   bg=FIELD, fg=FG, activebackground=SEL, activeforeground=FG,
                   relief="flat", bd=0, cursor="hand2",
                   font=("Segoe UI", 9, "bold"), padx=12, pady=9).pack(side="right", padx=(6, 0))
-        tk.Checkbutton(wallpaper_box, text="Match the app theme to my wallpaper colours",
-                       variable=match_wallpaper_theme_v, bg=PANEL, fg=FG,
-                       activebackground=PANEL, activeforeground=FG,
-                       selectcolor=FIELD, font=("Segoe UI", 9)).pack(anchor="w", pady=(9, 0))
+        tk.Label(wallpaper_box, text="Wallpaper changes the background only. Accent colour stays yours.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(9, 0))
         tk.Button(custom_row, text="Remove", command=clear_wallpaper,
                   bg=FIELD, fg=MUTED, activebackground=SEL, activeforeground=FG,
                   relief="flat", bd=0, cursor="hand2",
@@ -1504,9 +1439,7 @@ class App:
                                       "tune25 couldn't keep a copy of that image.\n" + str(exc),
                                       parent=win)
                     return
-            cfg.update({"theme": theme_v.get(), "wallpaper": wallpaper_v.get(),
-                        "custom_wallpaper": chosen_wallpaper,
-                        "match_wallpaper_theme": bool(match_wallpaper_theme_v.get()),
+            cfg.update({"custom_wallpaper": chosen_wallpaper,
                         "font": font_v.get(), "font_size": int(size_v.get()),
                         "accent": accent_v.get()})
             self.core.settings = cfg
@@ -1775,8 +1708,8 @@ class App:
         self.lyrics_next_art = tk.Canvas(next_card, width=68, height=68, bg=FIELD,
                                          highlightthickness=0, bd=0)
         self.lyrics_next_art.pack(side="left", pady=(8, 0))
-        self.lyrics_next_mic = tk.Label(next_card, text="🎤︎︎", bg=PANEL, fg=ACCENT,
-                                        font=("Segoe UI Emoji", 18), cursor="hand2")
+        self.lyrics_next_mic = tk.Label(next_card, text="🎤", bg=PANEL, fg=ACCENT,
+                                        font=("Segoe UI Emoji", 9), cursor="hand2")
         self.lyrics_next_mic.pack(side="right", anchor="se", padx=(8, 0), pady=(8, 0))
         self.lyrics_next_mic.bind("<Button-1>", lambda e: self.open_lyrics(show_up_next=True))
         lyric_body = tk.Frame(self.lyrics_panel, bg=PANEL,
@@ -1824,8 +1757,8 @@ class App:
         self.np_title = tk.Label(title_row, text="Nothing playing", bg=BAR, fg=FG,
                                  font=self.f_bold, anchor="w")
         self.np_title.pack(side="left")
-        self.b_lyrics = tk.Label(title_row, text="🎤︎︎", bg=BAR, fg=MUTED,
-                                 font=self.f_norm, cursor="hand2", padx=5)
+        self.b_lyrics = tk.Label(title_row, text="🎤", bg=BAR, fg=MUTED,
+                                 font=("Segoe UI Emoji", 8), cursor="hand2", padx=2)
         self.b_lyrics.pack(side="left")
         self.b_lyrics.bind("<Button-1>", lambda e: self.open_lyrics())
         self.b_lyrics.bind("<Enter>", lambda e: self.b_lyrics.configure(fg=ACCENT))
@@ -1940,7 +1873,7 @@ class App:
             title_text = m["title"]
             badges = self._song_badges(m)
             if badges:
-                title_text = "  ".join("[" + badge + "]" for badge in badges) + "  " + title_text
+                title_text = "  ".join("▰ " + badge + " ▰" for badge in badges) + "  " + title_text
             cover = self._cover_photo(p, self._px(38))
             if cover is None:
                 cover = self._generated_cover(title_text, self._px(38))
@@ -2020,14 +1953,22 @@ class App:
         value = str(meta.get("achievement", "")).strip().casefold()
         if not badges and value in {"#1", "1", "number one", "number_one", "no. 1"}:
             badges.append("#1")
-        views = meta.get("view_count", meta.get("youtube_views", 0))
+        streams = meta.get("stream_count", meta.get("total_streams", meta.get("streams", 0)))
         try:
-            if int(views or 0) >= 1_000_000:
-                badges.append("LEGENDARY")
+            streams = max(0, int(streams or 0))
         except (TypeError, ValueError):
-            pass
-        rarity = str(meta.get("rarity", "")).strip().upper()
-        if rarity in {"UNCOMMON", "RARE", "EPIC", "LEGENDARY"} and rarity not in badges:
+            streams = 0
+        if streams >= 10_000_000:
+            rarity = "LEGENDARY"
+        elif streams >= 1_000_000:
+            rarity = "EPIC"
+        elif streams >= 100_000:
+            rarity = "RARE"
+        elif streams >= 10_000:
+            rarity = "COOL"
+        else:
+            rarity = "COMMON"
+        if rarity not in badges:
             badges.append(rarity)
         return badges
 
@@ -2641,17 +2582,14 @@ class App:
             self.lyrics_song.grid()
             self.lyrics_artist.grid()
             self.lyrics_next_card.grid()
-            self.lyrics_text.grid()
         else:
+            # Hide artwork and queue rows in lyrics-only mode so the text
+            # receives the available panel height.
             self.lyrics_cover.grid_remove()
             self.lyrics_song.grid_remove()
             self.lyrics_artist.grid_remove()
             self.lyrics_next_card.grid_remove()
-            self.lyrics_text.grid()
         self._refresh_queue_preview()
-        self.lyrics_cover.grid()
-        self.lyrics_song.grid()
-        self.lyrics_artist.grid()
         self.lyrics_text.grid()
         text = self.lyrics_text
         text.configure(state="normal")
