@@ -1024,7 +1024,7 @@ class App:
             'set "NEW=%TEMP%\\\\tune25_new.py"\r\n'
             'set "NEW_LAUNCHER=%TEMP%\\\\tune25_new.bat"\r\n'
             'set "BACKUP=%APP_DIR%\\\\tune25_previous.py"\r\n'
-            ':waitloop\r\n'
+:waitloop\r\n
             'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL\r\n'
             'if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto waitloop)\r\n'
             'powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%"\r\n'
@@ -1058,6 +1058,8 @@ catch {
 """
         ps_text = ps_text.replace('\\\\', '\\')
         try:
+            with open(ps_script, "w", encoding="utf-8") as file:
+                file.write(ps_text)
             with open(helper, "w", encoding="utf-8") as file:
                 file.write(helper_text)
             flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
