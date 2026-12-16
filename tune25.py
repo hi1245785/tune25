@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
