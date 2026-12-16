@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 DATA_FILE = os.path.join(os.path.expanduser("~"), ".litemusic", "data.json")  # keeps existing library and playlists
@@ -935,66 +935,224 @@ class App:
     def open_settings(self):
         tk = self.tk
         from tkinter import colorchooser
+        cfg = self.core.settings
+
         win = tk.Toplevel(self.root)
-        win.title("tune25 settings")
-        win.configure(bg=PANEL)
-        win.geometry("470x570")
-        win.minsize(430, 500)
+        win.title("tune25  /  Control Center")
+        win.configure(bg=BG)
+        win.geometry("920x720")
+        win.minsize(780, 620)
         win.transient(self.root)
         win.grab_set()
-        tk.Label(win, text="Personalize tune25", bg=PANEL, fg=FG,
-                 font=self.f_title).pack(anchor="w", padx=24, pady=(22, 4))
-        tk.Label(win, text="Changes are saved automatically.", bg=PANEL, fg=MUTED,
-                 font=self.f_small).pack(anchor="w", padx=24, pady=(0, 18))
-        body = tk.Frame(win, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=24, pady=4)
-        def heading(txt):
-            tk.Label(body, text=txt, bg=PANEL, fg=ACCENT, font=self.f_bold).pack(anchor="w", pady=(12, 5))
-        def choice(label, variable, values, command=None):
-            row = tk.Frame(body, bg=PANEL); row.pack(fill="x", pady=3)
-            tk.Label(row, text=label, bg=PANEL, fg=FG, font=self.f_norm, width=14, anchor="w").pack(side="left")
-            box = self.ttk.Combobox(row, textvariable=variable, values=values, state="readonly", width=22)
-            box.pack(side="right", fill="x", expand=True)
-            if command: box.bind("<<ComboboxSelected>>", lambda e: command())
-            return box
-        cfg = self.core.settings
+
+        rail = tk.Frame(win, bg=SIDE, width=215)
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        tk.Label(rail, text="◈  tune25", bg=SIDE, fg=FG,
+                 font=("Segoe UI", 21, "bold")).pack(anchor="w", padx=22, pady=(27, 1))
+        tk.Label(rail, text="CONTROL CENTER", bg=SIDE, fg=ACCENT,
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=25, pady=(0, 30))
+        tk.Frame(rail, bg=FIELD, height=1).pack(fill="x", padx=18, pady=(0, 20))
+        tk.Label(rail, text="PERSONALIZATION", bg=SIDE, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=22, pady=(0, 10))
+        tk.Label(rail, text="✦    Appearance", bg=NAV_SEL, fg=FG,
+                 font=("Segoe UI", 10, "bold"), padx=14, pady=13,
+                 anchor="w").pack(fill="x", padx=12)
+        tk.Label(rail, text="Shape your listening space.\nYour music, library and playlists stay untouched.",
+                 bg=SIDE, fg=MUTED, font=("Segoe UI", 9),
+                 justify="left", wraplength=172).pack(side="bottom", anchor="w", padx=22, pady=24)
+
+        main = tk.Frame(win, bg=BG)
+        main.pack(side="left", fill="both", expand=True)
+        header = tk.Frame(main, bg=BG)
+        header.pack(fill="x", padx=30, pady=(25, 18))
+        titlebox = tk.Frame(header, bg=BG)
+        titlebox.pack(side="left", fill="x", expand=True)
+        tk.Label(titlebox, text="Settings", bg=BG, fg=FG,
+                 font=("Segoe UI", 25, "bold")).pack(anchor="w")
+        tk.Label(titlebox, text="Make every detail feel like yours.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(3, 0))
+        close = tk.Label(header, text="✕", bg=PANEL, fg=MUTED,
+                         font=("Segoe UI", 12, "bold"), padx=13, pady=9, cursor="hand2")
+        close.pack(side="right", anchor="n")
+        close.bind("<Button-1>", lambda e: win.destroy())
+        close.bind("<Enter>", lambda e: close.configure(bg=SEL, fg=FG))
+        close.bind("<Leave>", lambda e: close.configure(bg=PANEL, fg=MUTED))
+        tk.Frame(main, bg=FIELD, height=1).pack(fill="x", padx=30)
+
+        viewport = tk.Frame(main, bg=BG)
+        viewport.pack(fill="both", expand=True, padx=(30, 22), pady=(18, 8))
+        canvas = tk.Canvas(viewport, bg=BG, highlightthickness=0, bd=0)
+        scroll = self.ttk.Scrollbar(viewport, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        content = tk.Frame(canvas, bg=BG)
+        content_id = canvas.create_window((0, 0), window=content, anchor="nw")
+        content.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(content_id, width=e.width))
+        def wheel(event):
+            canvas.yview_scroll(int(-event.delta / 120), "units")
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+
         theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
         wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
-        heading("APPEARANCE")
-        choice("Theme", theme_v, ["cyber", "midnight", "aurora", "dark", "light", "amoled"])
-        choice("Wallpaper", wallpaper_v, ["default", "ocean", "purple", "forest", "rose", "slate", "nebula", "ember"])
-        choice("Font", font_v, ["Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma", "Trebuchet MS", "Consolas"])
-        tk.Label(body, text="Font size", bg=PANEL, fg=FG, font=self.f_norm).pack(anchor="w", pady=(12, 0))
-        size_row = tk.Frame(body, bg=PANEL); size_row.pack(fill="x")
-        size_label = tk.Label(size_row, text=str(size_v.get()), bg=PANEL, fg=FG, width=3)
+        accent_v = tk.StringVar(value=cfg.get("accent", ACCENT))
+
+        def section(text):
+            tk.Label(content, text=text, bg=BG, fg=ACCENT,
+                     font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(6, 9))
+        def card(title, desc):
+            box = tk.Frame(content, bg=PANEL, padx=18, pady=16,
+                           highlightthickness=1, highlightbackground=FIELD)
+            box.pack(fill="x", pady=(0, 14))
+            tk.Label(box, text=title, bg=PANEL, fg=FG,
+                     font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            tk.Label(box, text=desc, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 9), wraplength=590,
+                     justify="left").pack(anchor="w", pady=(3, 12))
+            return box
+
+        section("01   /   VISUAL IDENTITY")
+        themes = [
+            ("cyber", "CYBER", "#72f2dc"), ("midnight", "MIDNIGHT", "#9b9dff"),
+            ("aurora", "AURORA", "#7cf0c5"), ("dark", "GRAPHITE", "#65cbbd"),
+            ("light", "CLOUD", "#477be8"), ("amoled", "AMOLED", "#62e8d0")
+        ]
+        theme_box = card("Choose your atmosphere",
+                         "Pick a palette for your player. Your selection is saved with your settings.")
+        grid = tk.Frame(theme_box, bg=PANEL)
+        grid.pack(fill="x")
+        theme_buttons = {}
+        def set_theme(name):
+            theme_v.set(name)
+            for key, btn in theme_buttons.items():
+                btn.configure(bg=SEL if key == name else PANEL,
+                              fg=FG if key == name else MUTED,
+                              highlightbackground=ACCENT if key == name else FIELD)
+        for i, (key, label, tint) in enumerate(themes):
+            cell = tk.Frame(grid, bg=PANEL)
+            cell.grid(row=i//3, column=i%3, sticky="ew", padx=4, pady=4)
+            grid.grid_columnconfigure(i%3, weight=1)
+            btn = tk.Button(cell, text="●  " + label, command=lambda k=key: set_theme(k),
+                            bg=PANEL, fg=MUTED, activebackground=SEL, activeforeground=FG,
+                            relief="flat", bd=0, cursor="hand2", anchor="w",
+                            font=("Segoe UI", 9, "bold"), padx=10, pady=11,
+                            highlightthickness=1, highlightbackground=FIELD)
+            btn.pack(fill="x")
+            tk.Frame(cell, bg=tint, height=3).pack(fill="x", padx=1)
+            theme_buttons[key] = btn
+        set_theme(theme_v.get() if theme_v.get() in theme_buttons else "cyber")
+
+        section("02   /   ENVIRONMENT")
+        wallpaper_box = card("Wallpaper mood",
+                             "Choose the atmosphere behind your listening experience.")
+        wallpapers = [("default", "Original"), ("ocean", "Deep ocean"),
+                      ("purple", "Violet haze"), ("forest", "Forest"),
+                      ("rose", "Rose dusk"), ("slate", "Slate"),
+                      ("nebula", "Nebula"), ("ember", "Ember")]
+        wall_grid = tk.Frame(wallpaper_box, bg=PANEL)
+        wall_grid.pack(fill="x")
+        wall_buttons = {}
+        def set_wallpaper(name):
+            wallpaper_v.set(name)
+            for key, btn in wall_buttons.items():
+                btn.configure(bg=SEL if key == name else FIELD,
+                              fg=FG if key == name else MUTED)
+        for i, (key, label) in enumerate(wallpapers):
+            btn = tk.Button(wall_grid, text=label, command=lambda k=key: set_wallpaper(k),
+                            bg=FIELD, fg=MUTED, activebackground=SEL,
+                            activeforeground=FG, relief="flat", bd=0,
+                            cursor="hand2", font=("Segoe UI", 9), padx=7, pady=9)
+            btn.grid(row=i//4, column=i%4, sticky="ew", padx=3, pady=3)
+            wall_grid.grid_columnconfigure(i%4, weight=1)
+            wall_buttons[key] = btn
+        set_wallpaper(wallpaper_v.get() if wallpaper_v.get() in wall_buttons else "default")
+
+        section("03   /   INTERFACE")
+        type_box = card("Typography & scale",
+                        "Choose a typeface and adjust the interface size for comfortable listening.")
+        type_row = tk.Frame(type_box, bg=PANEL)
+        type_row.pack(fill="x", pady=(0, 10))
+        tk.Label(type_row, text="Typeface", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        self.ttk.Combobox(type_row, textvariable=font_v,
+                          values=["Segoe UI", "Arial", "Calibri", "Verdana",
+                                  "Tahoma", "Trebuchet MS", "Consolas"],
+                          state="readonly", width=22).pack(side="right")
+        size_row = tk.Frame(type_box, bg=PANEL)
+        size_row.pack(fill="x")
+        tk.Label(size_row, text="Interface size", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        size_label = tk.Label(size_row, text=f"{size_v.get()} px", bg=PANEL,
+                              fg=ACCENT, font=("Segoe UI", 9, "bold"))
         size_label.pack(side="right")
-        tk.Scale(size_row, from_=8, to=20, resolution=1, orient="horizontal", variable=size_v,
-                 showvalue=False, bg=PANEL, fg=FG, troughcolor=FIELD, activebackground=ACCENT,
-                 highlightthickness=0, command=lambda v: size_label.configure(text=str(int(float(v))))).pack(side="left", fill="x", expand=True)
-        heading("ACCENT COLOR")
-        accent_row = tk.Frame(body, bg=PANEL); accent_row.pack(fill="x")
-        accent_preview = tk.Label(accent_row, text="  Current accent  ", bg=ACCENT, fg="#081014", padx=10, pady=7)
-        accent_preview.pack(side="left")
-        def pick_accent():
-            chosen = colorchooser.askcolor(color=cfg.get("accent", ACCENT), parent=win, title="Choose accent color")[1]
+        tk.Scale(type_box, from_=8, to=20, resolution=1, orient="horizontal",
+                 variable=size_v, showvalue=False, bg=PANEL, fg=FG,
+                 troughcolor=FIELD, activebackground=ACCENT,
+                 highlightthickness=0, bd=0,
+                 command=lambda v: size_label.configure(text=f"{int(float(v))} px")
+                 ).pack(fill="x", pady=(4, 0))
+
+        section("04   /   SIGNATURE COLOR")
+        accent_box = card("Your signature accent",
+                           "Give active controls and highlights a color that feels unmistakably yours.")
+        accent_row = tk.Frame(accent_box, bg=PANEL)
+        accent_row.pack(fill="x")
+        swatch = tk.Label(accent_row, text="  ●  ACCENT PREVIEW  ",
+                          bg=accent_v.get(), fg="#071014",
+                          font=("Segoe UI", 9, "bold"), padx=10, pady=10)
+        swatch.pack(side="left")
+        def choose_accent():
+            chosen = colorchooser.askcolor(color=accent_v.get(), parent=win,
+                                            title="Choose your tune25 accent")[1]
             if chosen:
-                cfg["accent"] = chosen
-                accent_preview.configure(bg=chosen)
-        tk.Button(accent_row, text="Choose color…", command=pick_accent).pack(side="right")
-        heading("SAVE")
-        tk.Label(body, text="Your choices are stored with your tune25 library settings.",
-                 bg=PANEL, fg=MUTED, font=self.f_small, wraplength=390, justify="left").pack(anchor="w")
-        def apply():
+                accent_v.set(chosen)
+                swatch.configure(bg=chosen)
+                accent_preview.configure(fg=chosen)
+        tk.Button(accent_row, text="Choose custom color  ↗", command=choose_accent,
+                  bg=FIELD, fg=FG, activebackground=SEL, activeforeground=FG,
+                  relief="flat", bd=0, cursor="hand2",
+                  font=("Segoe UI", 9, "bold"), padx=14, pady=10).pack(side="right")
+
+        section("05   /   PREVIEW")
+        preview = card("A glimpse of your player", "Preview of your chosen accent and interface styling.")
+        preview_surface = tk.Frame(preview, bg=FIELD, padx=15, pady=13)
+        preview_surface.pack(fill="x")
+        accent_preview = tk.Label(preview_surface, text="◈  NOW PLAYING",
+                                  bg=FIELD, fg=accent_v.get(),
+                                  font=("Segoe UI", 8, "bold"))
+        accent_preview.pack(anchor="w")
+        tk.Label(preview_surface, text="Midnight City", bg=FIELD, fg=FG,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(5, 0))
+        tk.Label(preview_surface, text="M83   •   Hurry Up, We're Dreaming",
+                 bg=FIELD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+
+        footer = tk.Frame(main, bg=BAR, padx=22, pady=13)
+        footer.pack(fill="x", side="bottom")
+        tk.Label(footer, text="Your songs and playlists are safe.",
+                 bg=BAR, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        def save_settings():
             cfg.update({"theme": theme_v.get(), "wallpaper": wallpaper_v.get(),
-                        "font": font_v.get(), "font_size": size_v.get()})
+                        "font": font_v.get(), "font_size": int(size_v.get()),
+                        "accent": accent_v.get()})
             self.core.settings = cfg
             self.core.save()
-            self.mb.showinfo("Settings saved", "Your appearance choices have been saved. Restart tune25 to apply the full theme and font changes.", parent=win)
+            self.mb.showinfo("Settings saved",
+                             "Your new look is saved. Restart tune25 to apply it across the player.",
+                             parent=win)
             win.destroy()
-        tk.Button(win, text="Save settings", command=apply, bg=ACCENT, fg="#071014",
-                  activebackground=ACCENT, relief="flat", padx=18, pady=9).pack(anchor="e", padx=24, pady=20)
+        save = tk.Button(footer, text="SAVE CHANGES  →", command=save_settings,
+                         bg=ACCENT, fg="#071014", activebackground=ACCENT,
+                         activeforeground="#071014", relief="flat", bd=0,
+                         cursor="hand2", font=("Segoe UI", 9, "bold"),
+                         padx=19, pady=11)
+        save.pack(side="right")
+        save.bind("<Enter>", lambda e: save.configure(bg=FG))
+        save.bind("<Leave>", lambda e: save.configure(bg=ACCENT))
 
     # ---- building the window ---------------------------------------------
     def _px(self, n):
