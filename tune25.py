@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.3.9"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1038,20 +1038,23 @@ class App:
         cfg = self.core.settings
         # Theme palettes. Omega is deliberately true black with a monochrome finish.
         theme = str(cfg.get("theme", "midnight")).strip().lower()
-        self._theme_name = theme if theme in ("midnight", "omega") else "midnight"
-        if self._theme_name == "omega":
-            BG, PANEL, SIDE, BAR = "#000000", "#080808", "#030303", "#000000"
-            FIELD, SEL, HOVER, NAV_SEL = "#111111", "#242424", "#171717", "#1B1B1B"
-            FG, MUTED, ACCENT = "#FFFFFF", "#929292", "#FFFFFF"
-        else:
-            BG, PANEL, SIDE, BAR = "#080A16", "#121A30", "#0B1122", "#090E1D"
-            FIELD, SEL, HOVER, NAV_SEL = "#1B2945", "#2A3E68", "#1C3152", "#1C3158"
-            FG, MUTED = "#F5F7FF", "#9BAAC7"
+        palettes = {
+            "midnight": ("#080A16", "#121A30", "#0B1122", "#090E1D", "#1B2945", "#2A3E68", "#1C3152", "#1C3158", "#F5F7FF", "#9BAAC7", None),
+            "omega": ("#000000", "#080808", "#030303", "#000000", "#111111", "#242424", "#171717", "#1B1B1B", "#FFFFFF", "#929292", "#FFFFFF"),
+            "arctic": ("#07121B", "#102331", "#091A27", "#07131E", "#19384A", "#28566B", "#20485B", "#1D4054", "#F0FAFF", "#9CBAC8", "#67D9FF"),
+            "rose": ("#160812", "#28101F", "#1C0B17", "#14070F", "#3B1A30", "#63304F", "#48223A", "#512541", "#FFF3FA", "#C9A7B9", "#FF75B7"),
+            "emerald": ("#06130F", "#0D211A", "#091912", "#06120D", "#173A2B", "#285A43", "#1F4936", "#1C422F", "#F1FFF7", "#9ABDAA", "#54E6A5"),
+        }
+        self._theme_name = theme if theme in palettes else "midnight"
+        BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, theme_accent = palettes[self._theme_name]
+        if theme_accent is None:
             saved_accent = str(cfg.get("accent", "#9B7BFF")).strip()
             if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff"):
                 saved_accent = "#9B7BFF"
                 cfg["accent"] = saved_accent
             ACCENT = saved_accent or "#9B7BFF"
+        else:
+            ACCENT = theme_accent
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -1338,21 +1341,50 @@ class App:
                      justify="left").pack(anchor="w", pady=(4, 14))
             return box
 
-        section("01   /   THEME")
-        theme_box = card("Choose your atmosphere",
-                         "Midnight keeps the signature navy studio. Omega switches every main surface to true black with crisp monochrome contrast.")
-        theme_row = tk.Frame(theme_box, bg=PANEL)
-        theme_row.pack(fill="x")
-        tk.Label(theme_row, text="Interface theme", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left")
-        theme_choice = self.ttk.Combobox(theme_row, textvariable=theme_v,
-                                         values=("midnight", "omega"),
-                                         state="readonly", width=20)
-        theme_choice.pack(side="right")
-        theme_choice.set("Omega" if theme_v.get() == "omega" else "Midnight")
-        def select_theme(_event=None):
-            theme_v.set("omega" if theme_choice.get().lower() == "omega" else "midnight")
-        theme_choice.bind("<<ComboboxSelected>>", select_theme)
+        section("01   /   THEMES")
+        theme_box = card("Pick your entire tune25 look",
+                         "Choose a theme below. Your choice is applied across the player, library, menus and settings when you save.")
+        theme_grid = tk.Frame(theme_box, bg=PANEL)
+        theme_grid.pack(fill="x")
+        theme_names = [
+            ("midnight", "MIDNIGHT", "#080A16", "#9B7BFF", "#121A30"),
+            ("omega", "OMEGA", "#000000", "#FFFFFF", "#080808"),
+            ("arctic", "ARCTIC", "#07121B", "#67D9FF", "#102331"),
+            ("rose", "ROSE", "#160812", "#FF75B7", "#28101F"),
+            ("emerald", "EMERALD", "#06130F", "#54E6A5", "#0D211A"),
+        ]
+        theme_tiles = {}
+        def paint_theme_tiles():
+            for key, tile in theme_tiles.items():
+                chosen = theme_v.get() == key
+                tile.configure(
+                    bg=("#202020" if key == "omega" else "#20283B") if chosen else PANEL,
+                    highlightbackground=("#FFFFFF" if key == "omega" else "#9B7BFF") if chosen else FIELD,
+                    highlightthickness=2 if chosen else 1,
+                    text=("✓  " if chosen else "     ") + next(x[1] for x in theme_names if x[0] == key)
+                )
+        def choose_theme(key):
+            theme_v.set(key)
+            paint_theme_tiles()
+            selected_theme_label.configure(text="Selected: " + key.upper())
+        for index, (key, label, base, accent, surface) in enumerate(theme_names):
+            tile = tk.Button(theme_grid, text=label, command=lambda k=key: choose_theme(k),
+                             bg=PANEL, fg=("#FFFFFF" if key == "omega" else FG),
+                             activebackground=surface, activeforeground=("#FFFFFF" if key == "omega" else FG),
+                             relief="flat", bd=0, cursor="hand2",
+                             font=("Segoe UI", 10, "bold"), padx=14, pady=17,
+                             highlightthickness=1, highlightbackground=FIELD)
+            tile.grid(row=index // 3, column=index % 3, sticky="ew",
+                      padx=(0, 9), pady=(0, 9))
+            theme_tiles[key] = tile
+        for column in range(3):
+            theme_grid.grid_columnconfigure(column, weight=1)
+        selected_theme_label = tk.Label(theme_box, text="",
+                                        bg=PANEL, fg=ACCENT,
+                                        font=("Segoe UI", 9, "bold"))
+        selected_theme_label.pack(anchor="w", pady=(5, 0))
+        paint_theme_tiles()
+        selected_theme_label.configure(text="Selected: " + theme_v.get().upper())
 
         section("02   /   ACCENT")
         card("One interface. Your accent.",
@@ -2050,7 +2082,7 @@ class App:
             try:
                 request = urllib.request.Request(
                     "https://kworb.net/spotify/songs.html",
-                    headers={"User-Agent": "tune25/1.3.8 (music library stream lookup)",
+                    headers={"User-Agent": "tune25/1.3.9 (music library stream lookup)",
                              "Cache-Control": "no-cache"})
                 with urllib.request.urlopen(request, timeout=35) as response:
                     page = response.read().decode("utf-8", "replace")
