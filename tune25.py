@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1027,6 +1027,23 @@ class App:
             saved_accent = "#FF54C8"
             cfg["accent"] = saved_accent
         ACCENT = saved_accent or "#FF54C8"
+        wallpaper_path = cfg.get("custom_wallpaper", "")
+        if cfg.get("match_wallpaper_theme") and wallpaper_path and os.path.isfile(wallpaper_path):
+            try:
+                from PIL import Image
+                sample = Image.open(wallpaper_path).convert("RGB")
+                sample.thumbnail((96, 96))
+                colour = sample.quantize(colors=5).convert("RGB").getpixel((sample.width // 2, sample.height // 2))
+                hue, sat, val = colorsys.rgb_to_hsv(*(c / 255.0 for c in colour))
+                def tint(v, saturation=0.36):
+                    rr, gg, bb = colorsys.hsv_to_rgb(hue, saturation, v)
+                    return "#%02X%02X%02X" % (int(rr * 255), int(gg * 255), int(bb * 255))
+                ACCENT = tint(0.98, 0.54)
+                BG, PANEL, SIDE, BAR = tint(0.075), tint(0.13), tint(0.085), tint(0.055)
+                FIELD, SEL, HOVER, NAV_SEL = tint(0.20), tint(0.29), tint(0.24), tint(0.26)
+                FG, MUTED = "#FFF9FF", "#C8C0D0"
+            except Exception:
+                pass
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -1059,7 +1076,7 @@ class App:
 
     def _apply_wallpaper_image(self):
         """Load a personal image and paint it visibly into the player's hero banner."""
-        canvas = getattr(self, "wallpaper_banner", None)
+        canvas = getattr(self, "wallpaper_background", None) or getattr(self, "wallpaper_banner", None)
         path = self.core.settings.get("custom_wallpaper", "")
         self._wallpaper_error = ""
         self._wallpaper_source = None
@@ -1109,8 +1126,8 @@ class App:
         if canvas is None or self._wallpaper_source is None:
             return
         try:
-            width = max(1, canvas.winfo_width())
-            height = max(1, canvas.winfo_height())
+            width = max(1, self.root.winfo_width() if canvas is getattr(self, "wallpaper_background", None) else canvas.winfo_width())
+            height = max(1, self.root.winfo_height() if canvas is getattr(self, "wallpaper_background", None) else canvas.winfo_height())
             canvas.delete("all")
             if self._wallpaper_backend == "pillow":
                 from PIL import Image, ImageTk, ImageOps
@@ -1144,7 +1161,7 @@ class App:
             self._wallpaper_error = "Wallpaper preview failed: %s" % shorten(exc, 100)
 
     def _schedule_wallpaper_resize(self, event=None):
-        allowed = (self.root, getattr(self, "wallpaper_banner", None))
+        allowed = (self.root, getattr(self, "wallpaper_background", None), getattr(self, "wallpaper_banner", None))
         if event is not None and event.widget not in allowed:
             return
         if self._wallpaper_source is None:
@@ -1285,6 +1302,7 @@ class App:
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
         theme_v = tk.StringVar(value=cfg.get("theme", "cyber"))
+        match_wallpaper_theme_v = tk.BooleanVar(value=bool(cfg.get("match_wallpaper_theme", False)))
         wallpaper_v = tk.StringVar(value=cfg.get("wallpaper", "default"))
         custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
@@ -1380,6 +1398,9 @@ class App:
             )
             if path:
                 custom_wallpaper_v.set(path)
+                match = self.mb.askyesno("Match your theme?",
+                    "Do you want tune25's theme to match the colours of this wallpaper?", parent=win)
+                match_wallpaper_theme_v.set(bool(match))
                 custom_name.configure(text=os.path.basename(path), fg=ACCENT)
         def clear_wallpaper():
             custom_wallpaper_v.set("")
@@ -1388,6 +1409,10 @@ class App:
                   bg=FIELD, fg=FG, activebackground=SEL, activeforeground=FG,
                   relief="flat", bd=0, cursor="hand2",
                   font=("Segoe UI", 9, "bold"), padx=12, pady=9).pack(side="right", padx=(6, 0))
+        tk.Checkbutton(wallpaper_box, text="Match the app theme to my wallpaper colours",
+                       variable=match_wallpaper_theme_v, bg=PANEL, fg=FG,
+                       activebackground=PANEL, activeforeground=FG,
+                       selectcolor=FIELD, font=("Segoe UI", 9)).pack(anchor="w", pady=(9, 0))
         tk.Button(custom_row, text="Remove", command=clear_wallpaper,
                   bg=FIELD, fg=MUTED, activebackground=SEL, activeforeground=FG,
                   relief="flat", bd=0, cursor="hand2",
@@ -1478,6 +1503,7 @@ class App:
                     return
             cfg.update({"theme": theme_v.get(), "wallpaper": wallpaper_v.get(),
                         "custom_wallpaper": chosen_wallpaper,
+                        "match_wallpaper_theme": bool(match_wallpaper_theme_v.get()),
                         "font": font_v.get(), "font_size": int(size_v.get()),
                         "accent": accent_v.get()})
             self.core.settings = cfg
@@ -1552,6 +1578,12 @@ class App:
         root.grid_columnconfigure(2, weight=0)
         root.grid_columnconfigure(3, weight=0)
 
+        # Full-window wallpaper image, behind the player interface.
+        self.wallpaper_background = tk.Canvas(root, bg=BG, highlightthickness=0, bd=0)
+        self.wallpaper_background.place(x=0, y=0, relwidth=1, relheight=1)
+        self.wallpaper_background.tk.call("lower", self.wallpaper_background._w)
+        self.wallpaper_background.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
+        root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         # sidebar
         side = tk.Frame(root, bg=SIDE, width=px(252))
         side.grid(row=0, column=0, sticky="ns")
@@ -2262,7 +2294,7 @@ class App:
         scroll.pack(side="right", fill="y")
         bottom = tk.Frame(win, bg=BG)
         bottom.pack(fill="x", padx=24, pady=(0, 20))
-        state = {"items": []}
+        state = {"items": [], "page": 1, "total": 0}
 
         def render(items, message):
             if not win.winfo_exists():
@@ -2289,7 +2321,7 @@ class App:
                         safe = query.replace("\\", " ").replace('"', " ").strip()
                         q += ' AND (title:"%s" OR creator:"%s")' % (safe, safe)
                     params = [
-                        ("q", q), ("rows", "50"), ("page", "1"), ("output", "json"),
+                        ("q", q), ("rows", "100"), ("page", str(state["page"])), ("output", "json"),
                         ("sort[]", "downloads desc"),
                         ("fl[]", "identifier"), ("fl[]", "title"),
                         ("fl[]", "creator"), ("fl[]", "licenseurl"),
@@ -2298,7 +2330,9 @@ class App:
                     req = urllib.request.Request(url, headers={"User-Agent": "tune25/1.2.2"})
                     with urllib.request.urlopen(req, timeout=20) as response:
                         data = json.loads(response.read().decode("utf-8", errors="replace"))
-                    docs = data.get("response", {}).get("docs", [])
+                    response_data = data.get("response", {})
+                    docs = response_data.get("docs", [])
+                    total = int(response_data.get("numFound", 0) or 0)
                     items = []
                     for item in docs:
                         licence = str(item.get("licenseurl") or "")
@@ -2310,8 +2344,8 @@ class App:
                                 or path.startswith("/publicdomain/mark/")):
                             continue
                         items.append(item)
-                    message = "%d licensed result(s). Open each licence before using it in a public or commercial project." % len(items)
-                    self.root.after(0, lambda: render(items, message))
+                    message = "%d tracks shown • %d catalogue results • page %d. Check each licence before reuse." % (len(items), total, state["page"])
+                    self.root.after(0, lambda: (state.update({"total": total}), render(items, message), page_label.configure(text="PAGE %d" % state["page"])))
                 except Exception as exc:
                     message = "Search failed: %s" % shorten(exc, 150)
                     self.root.after(0, lambda msg=message: render([], msg))
@@ -2391,7 +2425,20 @@ class App:
                   bg=ACCENT, fg="#071014", activebackground=ACCENT,
                   relief="flat", bd=0, padx=18, pady=10,
                   cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right")
-        search_entry.bind("<Return>", do_search)
+        page_controls = tk.Frame(bottom, bg=BG)
+        page_controls.pack(side="left", padx=(12, 0))
+        page_label = tk.Label(page_controls, text="PAGE 1", bg=BG, fg=MUTED,
+                              font=("Segoe UI", 8, "bold"))
+        page_label.pack(side="left", padx=8)
+        def change_page(delta):
+            maximum = max(1, (state["total"] + 99) // 100)
+            state["page"] = max(1, min(maximum, state["page"] + delta))
+            do_search()
+        tk.Button(page_controls, text="← PREVIOUS", command=lambda: change_page(-1),
+                  bg=FIELD, fg=FG, relief="flat", bd=0, padx=9, pady=8).pack(side="left")
+        tk.Button(page_controls, text="NEXT →", command=lambda: change_page(1),
+                  bg=FIELD, fg=FG, relief="flat", bd=0, padx=9, pady=8).pack(side="left", padx=(5, 0))
+        search_entry.bind("<Return>", lambda _e: (state.update({"page": 1}), do_search()))
         do_search()
 
     def add_link(self):
