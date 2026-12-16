@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.7"
+APP_VERSION = "1.3.8"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1036,16 +1036,22 @@ class App:
     def _load_appearance_settings(self):
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
         cfg = self.core.settings
-        # Fixed tune25 palette; wallpapers never change theme colours.
-        # New tune25 studio palette: deep navy, electric cyan and cool glass-like surfaces.
-        BG, PANEL, SIDE, BAR = "#080A16", "#121A30", "#0B1122", "#090E1D"
-        FIELD, SEL, HOVER, NAV_SEL = "#1B2945", "#2A3E68", "#1C3152", "#1C3158"
-        FG, MUTED = "#F5F7FF", "#9BAAC7"
-        saved_accent = str(cfg.get("accent", "#9B7BFF")).strip()
-        if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff"):
-            saved_accent = "#9B7BFF"
-            cfg["accent"] = saved_accent
-        ACCENT = saved_accent or "#65F4FF"
+        # Theme palettes. Omega is deliberately true black with a monochrome finish.
+        theme = str(cfg.get("theme", "midnight")).strip().lower()
+        self._theme_name = theme if theme in ("midnight", "omega") else "midnight"
+        if self._theme_name == "omega":
+            BG, PANEL, SIDE, BAR = "#000000", "#080808", "#030303", "#000000"
+            FIELD, SEL, HOVER, NAV_SEL = "#111111", "#242424", "#171717", "#1B1B1B"
+            FG, MUTED, ACCENT = "#FFFFFF", "#929292", "#FFFFFF"
+        else:
+            BG, PANEL, SIDE, BAR = "#080A16", "#121A30", "#0B1122", "#090E1D"
+            FIELD, SEL, HOVER, NAV_SEL = "#1B2945", "#2A3E68", "#1C3152", "#1C3158"
+            FG, MUTED = "#F5F7FF", "#9BAAC7"
+            saved_accent = str(cfg.get("accent", "#9B7BFF")).strip()
+            if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff"):
+                saved_accent = "#9B7BFF"
+                cfg["accent"] = saved_accent
+            ACCENT = saved_accent or "#9B7BFF"
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -1315,6 +1321,7 @@ class App:
         custom_wallpaper_v = tk.StringVar(value=cfg.get("custom_wallpaper", ""))
         font_v = tk.StringVar(value=cfg.get("font", self._font_family))
         size_v = tk.IntVar(value=int(cfg.get("font_size", self._font_size)))
+        theme_v = tk.StringVar(value=getattr(self, "_theme_name", "midnight"))
         accent_v = tk.StringVar(value=cfg.get("accent", ACCENT))
 
         def section(text):
@@ -1331,11 +1338,27 @@ class App:
                      justify="left").pack(anchor="w", pady=(4, 14))
             return box
 
-        section("01   /   ACCENT")
-        card("One interface. Your accent.",
-             "tune25 keeps its original dark interface. Change the accent colour only; wallpapers never recolour or replace the interface.")
+        section("01   /   THEME")
+        theme_box = card("Choose your atmosphere",
+                         "Midnight keeps the signature navy studio. Omega switches every main surface to true black with crisp monochrome contrast.")
+        theme_row = tk.Frame(theme_box, bg=PANEL)
+        theme_row.pack(fill="x")
+        tk.Label(theme_row, text="Interface theme", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        theme_choice = self.ttk.Combobox(theme_row, textvariable=theme_v,
+                                         values=("midnight", "omega"),
+                                         state="readonly", width=20)
+        theme_choice.pack(side="right")
+        theme_choice.set("Omega" if theme_v.get() == "omega" else "Midnight")
+        def select_theme(_event=None):
+            theme_v.set("omega" if theme_choice.get().lower() == "omega" else "midnight")
+        theme_choice.bind("<<ComboboxSelected>>", select_theme)
 
-        section("02   /   ENVIRONMENT")
+        section("02   /   ACCENT")
+        card("One interface. Your accent.",
+             "Choose a signature accent for Midnight. Omega stays pure black and white for a fully monochrome look.")
+
+        section("03   /   ENVIRONMENT")
         wallpaper_box = card("Your own wallpaper",
                              "Your image fills the app background without a dim layer, colour tint, theme overlay, or decorative text.")
         tk.Label(wallpaper_box, text="Choose one image for the full-window background.",
@@ -1372,7 +1395,7 @@ class App:
                   relief="flat", bd=0, cursor="hand2",
                   font=("Segoe UI", 9), padx=10, pady=9).pack(side="right")
 
-        section("03   /   INTERFACE")
+        section("04   /   INTERFACE")
         type_box = card("Typography & scale",
                         "Choose a typeface and adjust the interface size for comfortable listening.")
         type_row = tk.Frame(type_box, bg=PANEL)
@@ -1397,7 +1420,7 @@ class App:
                  command=lambda v: size_label.configure(text=f"{int(float(v))} px")
                  ).pack(fill="x", pady=(4, 0))
 
-        section("04   /   SIGNATURE COLOR")
+        section("05   /   SIGNATURE COLOR")
         accent_box = card("Your signature accent",
                            "Give active controls and highlights a color that feels unmistakably yours.")
         accent_row = tk.Frame(accent_box, bg=PANEL)
@@ -1418,7 +1441,7 @@ class App:
                   relief="flat", bd=0, cursor="hand2",
                   font=("Segoe UI", 9, "bold"), padx=14, pady=10).pack(side="right")
 
-        section("05   /   PREVIEW")
+        section("06   /   PREVIEW")
         preview = card("A glimpse of your player", "Preview of your chosen accent and interface styling.")
         preview_surface = tk.Frame(preview, bg=FIELD, padx=15, pady=13)
         preview_surface.pack(fill="x")
@@ -1457,6 +1480,7 @@ class App:
                     return
             cfg.update({"custom_wallpaper": chosen_wallpaper,
                         "font": font_v.get(), "font_size": int(size_v.get()),
+                        "theme": theme_v.get(),
                         "accent": accent_v.get()})
             self.core.settings = cfg
             saved = self.core.save()
@@ -1890,13 +1914,16 @@ class App:
             streams = self._song_stream_count(m)
             # Clean album artwork; show the #1 marker beside the song title instead.
             rarity = self._song_rarity(streams)
-            rarity_dot = {"LEGENDARY": "🟡", "EPIC": "🟣", "RARE": "🩷",
-                          "COOL": "🔵", "COMMON": "🟢"}.get(rarity, "")
-            badge = (rarity_dot + " #1") if streams is not None else "—"
+            rarity_label = {"LEGENDARY": "LEGENDARY", "EPIC": "EPIC",
+                            "RARE": "RARE", "COOL": "COOL",
+                            "COMMON": "COMMON"}.get(rarity, "")
+            # Use plain text rather than emoji: Windows Treeview fonts can omit
+            # emoji glyphs, making the whole #1 marker appear to be missing.
+            badge = ("   [#1  " + rarity_label + "]") if streams is not None else ""
             cover = self._cover_photo(p, self._px(54))
             if cover is None:
                 cover = self._generated_cover(title_text, self._px(54))
-            display_title = title_text + ("   " + badge if streams is not None else "")
+            display_title = title_text + badge
             self.tree.insert("", "end", iid=str(i), image=cover,
                              values=(i + 1, display_title, m["artist"], t, heart),
                              tags=("playing",) if p == cur else ())
@@ -1975,7 +2002,28 @@ class App:
         artist = self._stream_key(meta.get("artist", ""))
         if not title or not artist:
             return None
-        return self._kworb_streams.get((title, artist))
+        exact = self._kworb_streams.get((title, artist))
+        if exact is not None:
+            return exact
+        # Local tags often include featured artists or multiple credited names,
+        # while Kworb's all-time list may store only the primary artist.
+        candidates = []
+        for credited in re.split(r";|,|\\s+feat(?:uring)?\\.?\\s+|\\s+ft\\.?\\s+|\\s*&\\s*", artist):
+            credited = credited.strip()
+            if credited:
+                value = self._kworb_streams.get((title, credited))
+                if value is not None:
+                    candidates.append(value)
+        if candidates:
+            return max(candidates)
+        # Match a primary-artist prefix only when the song title is an exact match.
+        for (known_title, known_artist), value in self._kworb_streams.items():
+            if known_title == title and (
+                artist.startswith(known_artist + " ") or
+                known_artist.startswith(artist + " ")
+            ):
+                return value
+        return None
 
     def _load_kworb_cache(self):
         try:
@@ -2002,7 +2050,7 @@ class App:
             try:
                 request = urllib.request.Request(
                     "https://kworb.net/spotify/songs.html",
-                    headers={"User-Agent": "tune25/1.3.5 (music library stream lookup)",
+                    headers={"User-Agent": "tune25/1.3.8 (music library stream lookup)",
                              "Cache-Control": "no-cache"})
                 with urllib.request.urlopen(request, timeout=35) as response:
                     page = response.read().decode("utf-8", "replace")
