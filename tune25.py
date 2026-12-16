@@ -1038,8 +1038,8 @@ try {
     Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_RAW -OutFile $env:NEW
     if ((Get-Item $env:NEW).Length -lt 20000) { throw 'Downloaded app file is unexpectedly small' }
     $downloadedText = [IO.File]::ReadAllText($env:NEW)
-    $versionPattern = '(?m)^APP_VERSION\\s*=\\s*["'']' + [regex]::Escape($env:TUNE25_EXPECTED_VERSION) + '["'']\\s*$'
-    if ($downloadedText -notmatch $versionPattern) { throw ('Downloaded app version did not match ' + $env:TUNE25_EXPECTED_VERSION) }
+    $expectedMarker = 'APP_VERSION = "' + $env:TUNE25_EXPECTED_VERSION + '"'
+    if (-not $downloadedText.Contains($expectedMarker)) { throw ('Downloaded app version did not match ' + $env:TUNE25_EXPECTED_VERSION) }
 
     Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_LAUNCHER_RAW -OutFile $env:NEW_LAUNCHER
     if ((Get-Item $env:NEW_LAUNCHER).Length -lt 100) { throw 'Downloaded launcher is unexpectedly small' }
