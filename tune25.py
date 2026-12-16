@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.9"
+APP_VERSION = "1.3.0"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1065,11 +1065,8 @@ class App:
         ]
         canvases = [canvas for canvas in canvases if canvas is not None]
         path = self.core.settings.get("custom_wallpaper", "")
-        if sys.platform == "win32":
-            try:
-                self.root.wm_attributes("-transparentcolor", "")
-            except Exception:
-                pass
+        # Avoid -transparentcolor: it punches holes through the top-level window
+        # to the desktop instead of revealing the wallpaper canvas behind widgets.
         self._wallpaper_error = ""
         self._wallpaper_source = None
         self._wallpaper_backend = None
@@ -1082,11 +1079,6 @@ class App:
             canvas.delete("all")
             canvas.configure(bg=BG)
         if not path:
-            if sys.platform == "win32":
-                try:
-                    self.root.wm_attributes("-transparentcolor", "")
-                except Exception:
-                    pass
             return True
         if not os.path.isfile(path):
             self._wallpaper_error = "The saved wallpaper file can't be found."
@@ -1110,25 +1102,12 @@ class App:
                     self._wallpaper_source = self.tk.PhotoImage(file=native_path)
                 self._wallpaper_backend = "tk"
             self._render_wallpaper_image()
-            # On Windows, let BG-coloured Tk frames show the image canvas behind
-            # them. This makes the wallpaper visible through the app's dark base
-            # surfaces while keeping coloured cards and controls opaque.
-            if sys.platform == "win32":
-                try:
-                    self.root.wm_attributes("-transparentcolor", BG)
-                except Exception:
-                    pass
             return True
         except Exception as exc:
             self._wallpaper_source = None
             self._wallpaper_photo = None
             self._wallpaper_photos = {}
             self._wallpaper_error = "Wallpaper could not be opened: %s" % shorten(exc, 115)
-            if sys.platform == "win32":
-                try:
-                    self.root.wm_attributes("-transparentcolor", "")
-                except Exception:
-                    pass
             for canvas in canvases:
                 canvas.delete("all")
                 canvas.configure(bg=BG)
@@ -2562,8 +2541,17 @@ class App:
                     self.status("Lyrics display error: %s" % shorten(exc, 70), 7000)
         except queue.Empty:
             pass
-        if self.root.winfo_exists():
-            self.root.after(100, self._poll_lyrics)
+        except Exception as exc:
+            try:
+                self.status("Lyrics update error: %s" % shorten(exc, 70), 7000)
+            except Exception:
+                pass
+        finally:
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(100, self._poll_lyrics)
+            except Exception:
+                pass
 
     def close_lyrics(self):
         self._lyrics_request += 1
@@ -2585,6 +2573,8 @@ class App:
         self.lyrics_sash.grid(row=0, column=2, sticky="ns")
         self.lyrics_panel.configure(width=self._lyrics_panel_width)
         self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
+        self.lyrics_panel.tkraise()
+        self.root.update_idletasks()
         info = self.core.info(path)
         title, artist = info.get("title", ""), info.get("artist", "")
         self.lyrics_song.configure(text=title or os.path.basename(path))
@@ -2613,6 +2603,8 @@ class App:
         self.lyrics_sash.grid(row=0, column=2, sticky="ns")
         self.lyrics_panel.configure(width=self._lyrics_panel_width)
         self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
+        self.lyrics_panel.tkraise()
+        self.root.update_idletasks()
         self._lyrics_path = path
         self._lyrics_lines = []
         self._lyrics_last = -1
@@ -2642,6 +2634,7 @@ class App:
         text.delete("1.0", "end")
         text.insert("1.0", "Looking for lyrics…", "muted")
         text.configure(state="disabled")
+        text.see("1.0")
 
         def show_result(result):
             if request_id != self._lyrics_request or self._lyrics_path != path:
@@ -2679,6 +2672,8 @@ class App:
             else:
                 text.insert("end", "\nThese lyrics are not time-synced, so line seeking is unavailable.", ("muted",))
             text.configure(state="disabled")
+            text.see("1.0")
+            self.lyrics_panel.tkraise()
             if timed:
                 self._update_lyrics_highlight(path)
 
