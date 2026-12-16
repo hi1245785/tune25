@@ -1555,7 +1555,7 @@ class App:
             return
         if not self.mb.askyesno(
                 APP_NAME,
-                "Delete %d duplicate song entr%s from your library?\\n\\n"
+                "Delete %d duplicate song entr%s from your library?\n\n"
                 "One copy of each matching title and artist will be kept. "
                 "Audio files on your computer will NOT be deleted. "
                 "You can undo this once." %
