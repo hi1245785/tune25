@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -54,17 +54,17 @@ CT_EXT = {
 }
 
 # colours
-BG = "#090611"
-PANEL = "#160F24"
-SIDE = "#100A1B"
-BAR = "#0D0817"
-FIELD = "#24172F"
-SEL = "#3A214B"
-HOVER = "#2E1A3E"
-NAV_SEL = "#351743"
-FG = "#FFF4FF"
-MUTED = "#B9A7C9"
-ACCENT = "#FF54C8"
+BG = "#070B16"
+PANEL = "#10182A"
+SIDE = "#0A1222"
+BAR = "#080E1B"
+FIELD = "#18263D"
+SEL = "#263B59"
+HOVER = "#1B2D47"
+NAV_SEL = "#17364C"
+FG = "#F3F8FF"
+MUTED = "#91A5C0"
+ACCENT = "#65F4FF"
 
 
 # --------------------------------------------------------------------------
@@ -774,13 +774,15 @@ class Bar:
         mid = self.height // 2
         x = self.PAD + self.frac * max(0, w - 2 * self.PAD)
         c.delete("all")
+        # A shared studio-style rail for both playback position and volume.
         c.create_line(self.PAD, mid, max(self.PAD, w - self.PAD), mid,
-                      fill=FIELD, width=8, capstyle="round")
+                      fill=FIELD, width=6, capstyle="round")
         if x > self.PAD:
-            c.create_line(self.PAD, mid, x, mid, fill=ACCENT, width=8, capstyle="round")
-        c.create_oval(x - 8, mid - 8, x + 8, mid + 8,
+            c.create_line(self.PAD, mid, x, mid, fill=ACCENT, width=6, capstyle="round")
+            c.create_oval(x - 5, mid - 5, x + 5, mid + 5,
+                          fill=ACCENT, outline="", width=0)
+        c.create_oval(x - 7, mid - 7, x + 7, mid + 7,
                       fill=FG, outline=ACCENT, width=2)
-        c.create_oval(x - 3, mid - 3, x + 3, mid + 3, fill=ACCENT, width=0)
 
 
 class IconButton:
@@ -879,7 +881,7 @@ class App:
         self.root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         self.root.after(100, self._poll_lyrics)
         self.audio.set_volume(self.core.volume)
-        self.vol.set(round(self.core.volume * 100))
+        self.vol.set(self.core.volume)
         self.vol_value.configure(text="%d%%" % round(self.core.volume * 100))
         self._refresh_nav()
         self._refresh_list()
@@ -1019,14 +1021,15 @@ class App:
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
         cfg = self.core.settings
         # Fixed tune25 palette; wallpapers never change theme colours.
-        BG, PANEL, SIDE, BAR = "#090611", "#160F24", "#100A1B", "#0D0817"
-        FIELD, SEL, HOVER, NAV_SEL = "#24172F", "#3A214B", "#2E1A3E", "#351743"
-        FG, MUTED = "#FFF4FF", "#B9A7C9"
-        saved_accent = str(cfg.get("accent", "#FF54C8")).strip()
-        if saved_accent.lower() in ("#72f2dc", "#72f2dcff"):
-            saved_accent = "#FF54C8"
+        # New tune25 studio palette: deep navy, electric cyan and cool glass-like surfaces.
+        BG, PANEL, SIDE, BAR = "#070B16", "#10182A", "#0A1222", "#080E1B"
+        FIELD, SEL, HOVER, NAV_SEL = "#18263D", "#263B59", "#1B2D47", "#17364C"
+        FG, MUTED = "#F3F8FF", "#91A5C0"
+        saved_accent = str(cfg.get("accent", "#65F4FF")).strip()
+        if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8"):
+            saved_accent = "#65F4FF"
             cfg["accent"] = saved_accent
-        ACCENT = saved_accent or "#FF54C8"
+        ACCENT = saved_accent or "#65F4FF"
         self._font_family = cfg.get("font", "Segoe UI" if sys.platform == "win32" else "TkDefaultFont")
         self._font_size = int(_clamp(cfg.get("font_size", 10), 8, 20, 10))
 
@@ -1494,8 +1497,8 @@ class App:
             self.sc = 1.0
         px = self._px
         root.title(APP_NAME)
-        root.geometry("%dx%d" % (px(1360), px(860)))
-        root.minsize(px(1020), px(660))
+        root.geometry("%dx%d" % (px(1440), px(900)))
+        root.minsize(px(1120), px(700))
         root.configure(bg=BG)
 
         fam = self._font_family
@@ -1518,20 +1521,20 @@ class App:
         self.wallpaper_background.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         # sidebar
-        side = tk.Frame(root, bg=SIDE, width=px(252))
+        side = tk.Frame(root, bg=SIDE, width=px(244))
         side.grid(row=0, column=0, sticky="ns")
         side.pack_propagate(False)
-        side.configure(highlightthickness=1, highlightbackground="#4B2858")
+        side.configure(highlightthickness=1, highlightbackground="#20344F")
         brand = tk.Frame(side, bg=SIDE)
-        brand.pack(fill="x", padx=18, pady=(22, 20))
-        tk.Label(brand, text="◈", bg=SIDE, fg=ACCENT,
-                 font=(fam, fs + 13, "bold")).pack(side="left", padx=(0, 9))
+        brand.pack(fill="x", padx=18, pady=(25, 25))
+        tk.Label(brand, text="✦", bg=SIDE, fg=ACCENT,
+                 font=(fam, fs + 17, "bold")).pack(side="left", padx=(0, 10))
         brand_text = tk.Frame(brand, bg=SIDE)
         brand_text.pack(side="left")
         tk.Label(brand_text, text="tune25", bg=SIDE, fg=FG,
-                 font=self.f_title).pack(anchor="w")
-        tk.Label(brand_text, text="YOUR MUSIC UNIVERSE", bg=SIDE, fg=MUTED,
-                 font=(fam, max(7, fs - 3), "bold")).pack(anchor="w", pady=(1, 0))
+                 font=(fam, fs + 18, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text="LISTEN BEYOND", bg=SIDE, fg=ACCENT,
+                 font=(fam, max(7, fs - 2), "bold")).pack(anchor="w", pady=(1, 0))
         self._button(side, "+  Add folder", self.add_folder, SIDE, anchor="w"
                      ).pack(fill="x", padx=10, pady=3)
         self._button(side, "+  Add files", self.add_files, SIDE, anchor="w"
@@ -1565,7 +1568,7 @@ class App:
         main.grid_rowconfigure(1, weight=1)
         main.grid_columnconfigure(0, weight=1)
 
-        head = tk.Frame(main, bg=BG, height=154)
+        head = tk.Frame(main, bg=BG, height=166)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=20, pady=(14, 12))
         head.grid_propagate(False)
         self.wallpaper_banner = tk.Canvas(head, bg=BG, highlightthickness=0, bd=0)
@@ -1577,9 +1580,9 @@ class App:
         self.title_var = tk.StringVar()
         self.sub_var = tk.StringVar()
         tk.Label(titles, textvariable=self.title_var, bg=BG, fg=FG,
-                 font=self.f_big, anchor="w").pack(anchor="w")
+                 font=(fam, fs + 25, "bold"), anchor="w").pack(anchor="w")
         tk.Label(titles, textvariable=self.sub_var, bg=BG, fg=MUTED,
-                 font=self.f_small, anchor="w").pack(anchor="w", pady=(6, 0))
+                 font=(fam, fs, "normal"), anchor="w").pack(anchor="w", pady=(7, 0))
         self.search_var = tk.StringVar()
         self.search = tk.Entry(head, textvariable=self.search_var, bg=FIELD, fg=FG,
                                insertbackground=FG, relief="flat",
@@ -1602,11 +1605,12 @@ class App:
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, borderwidth=0, rowheight=px(54), font=self.f_norm, relief="flat")
+                     foreground=FG, borderwidth=0, rowheight=px(62), font=self.f_norm, relief="flat",
+                     padding=(8, 7))
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
-        st.configure("Treeview.Heading", background=FIELD, foreground=MUTED,
-                     relief="flat", borderwidth=0, font=self.f_bold, padding=(12, 11))
+        st.configure("Treeview.Heading", background=FIELD, foreground=ACCENT,
+                     relief="flat", borderwidth=0, font=self.f_bold, padding=(14, 14))
         st.map("Treeview.Heading", background=[("active", BG)])
         st.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
                      borderwidth=0, arrowcolor=MUTED)
@@ -1734,16 +1738,16 @@ class App:
         self._lyrics_request = 0
 
         # bottom player bar
-        bar = tk.Frame(root, bg=BAR, height=px(120), highlightthickness=1, highlightbackground="#4B2858")
+        bar = tk.Frame(root, bg=BAR, height=px(132), highlightthickness=1, highlightbackground="#24445A")
         bar.grid(row=1, column=0, columnspan=3, sticky="ew")
         bar.grid_propagate(False)
         bar.grid_columnconfigure(1, weight=1)
         bar.grid_rowconfigure(0, weight=1)
 
-        left = tk.Frame(bar, bg=BAR, width=px(330))
+        left = tk.Frame(bar, bg=BAR, width=px(350))
         left.grid(row=0, column=0, sticky="nsw", padx=16)
         left.pack_propagate(False)
-        self.art_size = px(76)
+        self.art_size = px(82)
         self.art = tk.Canvas(left, width=self.art_size, height=self.art_size, bg=BAR,
                              highlightthickness=0)
         self.art.pack(side="left")
@@ -1791,17 +1795,14 @@ class App:
         self.seek = Bar(srow, px(18), on_drag=self._seek_drag, on_commit=self._seek_commit)
         self.seek.c.pack(side="left", fill="x", expand=True)
 
-        right = tk.Frame(bar, bg=BAR, width=px(220))
+        right = tk.Frame(bar, bg=BAR, width=px(250))
         right.grid(row=0, column=2, sticky="nse", padx=16)
         right.pack_propagate(False)
-        tk.Label(right, text="Volume", bg=BAR, fg=MUTED, font=self.f_small
-                 ).pack(side="left")
-        self.vol = tk.Scale(right, from_=0, to=100, resolution=1, orient="horizontal",
-                            showvalue=False, length=px(145), width=px(8), sliderlength=px(22),
-                            bg=BAR, fg=FG, troughcolor=FIELD, activebackground=ACCENT,
-                            highlightthickness=0, bd=0, relief="flat", borderwidth=0,
-                            command=self._vol_scale)
-        self.vol.pack(side="left", padx=(8, 4))
+        tk.Label(right, text="◖", bg=BAR, fg=ACCENT,
+                 font=(fam, fs + 8, "bold")).pack(side="left", padx=(0, 8))
+        self.vol = Bar(right, px(18), on_drag=self._vol_drag,
+                       on_commit=self._vol_commit, width=px(142))
+        self.vol.c.pack(side="left", padx=(0, 8))
         self.vol_value = tk.Label(right, text="80%", bg=BAR, fg=FG, font=self.f_small, width=4)
         self.vol_value.pack(side="left")
 
@@ -2872,7 +2873,7 @@ class App:
         self.vol_value.configure(text="%d%%" % round(frac * 100))
 
     def _vol_drag(self, frac):
-        self.vol.set(round(frac * 100))
+        self.vol.set(frac)
         self._vol_scale(round(frac * 100))
 
     def _vol_commit(self, frac):
@@ -2881,7 +2882,7 @@ class App:
 
     def _key_volume(self, delta):
         v = min(1.0, max(0.0, self.core.volume + delta))
-        self.vol.set(round(v * 100))
+        self.vol.set(v)
         self._vol_scale(round(v * 100))
         self.core.save()
 
