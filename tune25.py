@@ -1003,12 +1003,17 @@ class App:
     def _button(self, parent, text, command, bg, width=None, anchor="center"):
         tk = self.tk
         b = tk.Label(parent, text=text, bg=bg, fg=FG, font=self.f_norm,
-                     padx=10, pady=6, cursor="hand2", anchor=anchor)
+                     padx=12, pady=8, cursor="hand2", anchor=anchor,
+                     highlightthickness=1, highlightbackground=FIELD,
+                     highlightcolor=ACCENT)
         if width:
             b.configure(width=width)
-        b.bind("<Button-1>", lambda e: command())
-        b.bind("<Enter>", lambda e: b.configure(bg=HOVER, fg=ACCENT))
-        b.bind("<Leave>", lambda e: b.configure(bg=bg, fg=FG))
+        b.bind("<Button-1>", lambda e: (b.configure(bg=SEL), command()))
+        b.bind("<ButtonRelease-1>", lambda e: b.configure(bg=HOVER))
+        b.bind("<Enter>", lambda e: b.configure(bg=HOVER, fg=ACCENT,
+                                                 highlightbackground=ACCENT))
+        b.bind("<Leave>", lambda e: b.configure(bg=bg, fg=FG,
+                                                 highlightbackground=FIELD))
         return b
 
     def _build(self):
@@ -1042,8 +1047,16 @@ class App:
         side.grid(row=0, column=0, sticky="ns")
         side.pack_propagate(False)
         side.configure(highlightthickness=1, highlightbackground="#17232e")
-        tk.Label(side, text=APP_NAME, bg=SIDE, fg=ACCENT, font=self.f_title
-                 ).pack(anchor="w", padx=20, pady=(22, 18))
+        brand = tk.Frame(side, bg=SIDE)
+        brand.pack(fill="x", padx=18, pady=(22, 20))
+        tk.Label(brand, text="◈", bg=SIDE, fg=ACCENT,
+                 font=(fam, fs + 13, "bold")).pack(side="left", padx=(0, 9))
+        brand_text = tk.Frame(brand, bg=SIDE)
+        brand_text.pack(side="left")
+        tk.Label(brand_text, text="tune25", bg=SIDE, fg=FG,
+                 font=self.f_title).pack(anchor="w")
+        tk.Label(brand_text, text="PERSONAL AUDIO SYSTEM", bg=SIDE, fg=MUTED,
+                 font=(fam, max(7, fs - 3), "bold")).pack(anchor="w", pady=(1, 0))
         self._button(side, "+  Add folder", self.add_folder, SIDE, anchor="w"
                      ).pack(fill="x", padx=10, pady=3)
         self._button(side, "+  Add files", self.add_files, SIDE, anchor="w"
@@ -1107,11 +1120,11 @@ class App:
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, borderwidth=0, rowheight=px(44), font=self.f_norm)
+                     foreground=FG, borderwidth=0, rowheight=px(48), font=self.f_norm, relief="flat")
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
-        st.configure("Treeview.Heading", background=BG, foreground=MUTED,
-                     relief="flat", borderwidth=0, font=self.f_bold)
+        st.configure("Treeview.Heading", background=FIELD, foreground=MUTED,
+                     relief="flat", borderwidth=0, font=self.f_bold, padding=(12, 11)
         st.map("Treeview.Heading", background=[("active", BG)])
         st.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
                      borderwidth=0, arrowcolor=MUTED)
@@ -1133,8 +1146,8 @@ class App:
         self.tree.tag_configure("heart_liked", foreground="#ff405d")
         sb = ttk.Scrollbar(main, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
-        self.tree.grid(row=1, column=0, sticky="nsew", padx=(28, 0), pady=(0, 12))
-        sb.grid(row=1, column=1, sticky="ns", pady=(0, 12), padx=(0, 12))
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=(22, 0), pady=(0, 14))
+        sb.grid(row=1, column=1, sticky="ns", pady=(0, 14), padx=(0, 12))
         self.tree.bind("<Motion>", self._on_hover)
         self.tree.bind("<Button-1>", self._on_tree_click, add="+")
         self.tree.bind("<Leave>", lambda e: self._on_hover(None))
