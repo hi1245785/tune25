@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "tune25"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1605,7 +1605,7 @@ class App:
         head.grid_propagate(False)
         self.wallpaper_banner = tk.Canvas(head, bg=BG, highlightthickness=0, bd=0)
         self.wallpaper_banner.place(x=0, y=0, relwidth=1, relheight=1)
-        self.wallpaper_banner.lower()
+        self.wallpaper_banner.tk.call("lower", self.wallpaper_banner._w)
         self.wallpaper_banner.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         titles = tk.Frame(head, bg=BG)
         titles.pack(side="left")
