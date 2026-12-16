@@ -1878,11 +1878,13 @@ class App:
                     streams = max(0, int(streams or 0))
                 except (TypeError, ValueError):
                     streams = 0
-                pill = "🟨#1🟨" if streams >= 10_000_000 else (
-                    "🟪#1🟪" if streams >= 100_000 else (
-                    "🟦#1🟦" if streams >= 10_000 else "🟩#1🟩"))
-                tier = badges[-1] if badges[-1] != "#1" else ""
-                title_text = (pill + ("  " + tier if tier else "") + "  " + title_text)
+                if self._has_number_one_badge(m):
+                    pill = "🟨 #1 🟨" if streams >= 10_000_000 else (
+                        "🟪 #1 🟪" if streams >= 100_000 else (
+                        "🟦 #1 🟦" if streams >= 10_000 else "🟩 #1 🟩"))
+                    title_text = pill + "  " + title_text
+                else:
+                    title_text = badges[-1] + "  " + title_text
 
             cover = self._cover_photo(p, self._px(38))
             if cover is None:
