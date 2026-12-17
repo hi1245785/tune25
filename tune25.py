@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.12"
+APP_VERSION = "1.3.13"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1038,8 +1038,12 @@ try {
     Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_RAW -OutFile $env:NEW
     if ((Get-Item $env:NEW).Length -lt 20000) { throw 'Downloaded app file is unexpectedly small' }
     $downloadedText = [IO.File]::ReadAllText($env:NEW)
-    $expectedMarker = 'APP_VERSION = "' + $env:TUNE25_EXPECTED_VERSION + '"'
-    if (-not $downloadedText.Contains($expectedMarker)) { throw ('Downloaded app version did not match ' + $env:TUNE25_EXPECTED_VERSION) }
+    $versionMatch = [regex]::Match($downloadedText, '(?m)^\s*APP_VERSION\s*=\s*["'']([^"'']+)["'']')
+    if (-not $versionMatch.Success) { throw 'Downloaded app source has no readable APP_VERSION declaration' }
+    $downloadedVersion = $versionMatch.Groups[1].Value.Trim()
+    if ($downloadedVersion -ne $env:TUNE25_EXPECTED_VERSION) {
+        throw ('Release version says ' + $env:TUNE25_EXPECTED_VERSION + ' but downloaded app source says ' + $downloadedVersion)
+    }
 
     Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_LAUNCHER_RAW -OutFile $env:NEW_LAUNCHER
     if ((Get-Item $env:NEW_LAUNCHER).Length -lt 100) { throw 'Downloaded launcher is unexpectedly small' }
