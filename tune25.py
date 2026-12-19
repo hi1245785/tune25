@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.16"
+APP_VERSION = "1.3.17"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1035,25 +1035,39 @@ class App:
         ps_text = r"""
 $ErrorActionPreference = 'Stop'
 try {
-    $headers = @{ 'Cache-Control' = 'no-cache'; 'Pragma' = 'no-cache' }
-    # Fetch the release marker again during installation. The UI's earlier
-    # check may have cached an older VERSION value before the user clicked Update.
-    $releaseVersion = (Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_VERSION_RAW -TimeoutSec 15).Content.Trim()
-    if ($releaseVersion -notmatch '^\d+\.\d+\.\d+
-    if ((Get-Item $env:NEW).Length -lt 20000) { throw 'Downloaded app file is unexpectedly small' }
-    $downloadedText = [IO.File]::ReadAllText($env:NEW)
+    $headers = @{ 'Accept' = 'application/vnd.github+json'; 'User-Agent' = 'tune25-updater'; 'Cache-Control' = 'no-cache' }
+    # Resolve main once, then download every file from that immutable commit.
+    # This avoids stale raw.githubusercontent.com CDN responses and mixed releases.
+    $commit = (Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/hi1245785/tune25/commits/main' -TimeoutSec 20).sha
+    if (-not $commit) { throw 'GitHub did not return the latest commit SHA' }
+
+    function Get-GitHubFileText([string]$path) {
+        $uri = 'https://api.github.com/repos/hi1245785/tune25/contents/' + $path + '?ref=' + $commit
+        $item = Invoke-RestMethod -Headers $headers -Uri $uri -TimeoutSec 30
+        if (-not $item.content) { throw ('GitHub returned no file content for ' + $path) }
+        $encoded = $item.content -replace '\s', ''
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+    }
+
+    $releaseVersion = (Get-GitHubFileText 'VERSION').Trim()
+    if ($releaseVersion -notmatch '^\d+\.\d+\.\d+$') { throw ('Invalid release version: ' + $releaseVersion) }
+
+    $downloadedText = Get-GitHubFileText 'tune25.py'
     $versionMatch = [regex]::Match($downloadedText, '(?m)^\s*APP_VERSION\s*=\s*["'']([^"'']+)["'']')
     if (-not $versionMatch.Success) { throw 'Downloaded app source has no readable APP_VERSION declaration' }
     $downloadedVersion = $versionMatch.Groups[1].Value.Trim()
     if ($downloadedVersion -ne $releaseVersion) {
-        throw ('Fresh VERSION file says ' + $releaseVersion + ' but downloaded app source says ' + $downloadedVersion)
+        throw ('GitHub commit ' + $commit + ' has VERSION ' + $releaseVersion + ' but app source ' + $downloadedVersion)
     }
+    if ($downloadedText.Length -lt 20000) { throw 'Downloaded app file is unexpectedly small' }
+    [IO.File]::WriteAllText($env:NEW, $downloadedText, [Text.UTF8Encoding]::new($false))
 
-    Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $env:TUNE25_LAUNCHER_RAW -OutFile $env:NEW_LAUNCHER
-    if ((Get-Item $env:NEW_LAUNCHER).Length -lt 100) { throw 'Downloaded launcher is unexpectedly small' }
+    $launcherText = Get-GitHubFileText 'run_tune25.bat'
+    if ($launcherText.Length -lt 100) { throw 'Downloaded launcher is unexpectedly small' }
+    [IO.File]::WriteAllText($env:NEW_LAUNCHER, $launcherText, [Text.Encoding]::Default)
 
     Copy-Item -Force $env:SCRIPT $env:BACKUP
-    Copy-Item -Force $env:LAUNCHER ($env:LAUNCHER_BACKUP)
+    Copy-Item -Force $env:LAUNCHER $env:LAUNCHER_BACKUP
     Move-Item -Force $env:NEW $env:SCRIPT
     Move-Item -Force $env:NEW_LAUNCHER $env:LAUNCHER
     Start-Process $env:LAUNCHER -WorkingDirectory $env:APP_DIR
