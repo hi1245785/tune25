@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.14"
+APP_VERSION = "1.3.15"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1079,7 +1079,7 @@ catch {
         # Theme palettes. Omega is deliberately true black with a monochrome finish.
         theme = str(cfg.get("theme", "midnight")).strip().lower()
         palettes = {
-            "midnight": ("#080A16", "#121A30", "#0B1122", "#090E1D", "#1B2945", "#2A3E68", "#1C3152", "#1C3158", "#F5F7FF", "#9BAAC7", None),
+            "midnight": ("#101426", "#171D32", "#11172A", "#0D1222", "#202B45", "#2B3C59", "#24364D", "#1D3D4B", "#F4F7FC", "#A5B1C7", None),
             "omega": ("#000000", "#080808", "#030303", "#000000", "#111111", "#242424", "#171717", "#1B1B1B", "#FFFFFF", "#929292", "#FFFFFF"),
             "arctic": ("#07121B", "#102331", "#091A27", "#07131E", "#19384A", "#28566B", "#20485B", "#1D4054", "#F0FAFF", "#9CBAC8", "#67D9FF"),
             "rose": ("#160812", "#28101F", "#1C0B17", "#14070F", "#3B1A30", "#63304F", "#48223A", "#512541", "#FFF3FA", "#C9A7B9", "#FF75B7"),
@@ -1088,9 +1088,9 @@ catch {
         self._theme_name = theme if theme in palettes else "midnight"
         BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, theme_accent = palettes[self._theme_name]
         if theme_accent is None:
-            saved_accent = str(cfg.get("accent", "#9B7BFF")).strip()
-            if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff"):
-                saved_accent = "#9B7BFF"
+            saved_accent = str(cfg.get("accent", "#20C997")).strip()
+            if saved_accent.lower() in ("#72f2dc", "#72f2dcff", "#ff54c8", "#65f4ff", "#9b7bff"):
+                saved_accent = "#20C997"
                 cfg["accent"] = saved_accent
             ACCENT = saved_accent or "#9B7BFF"
         else:
@@ -1387,7 +1387,7 @@ catch {
         theme_grid = tk.Frame(theme_box, bg=PANEL)
         theme_grid.pack(fill="x")
         theme_names = [
-            ("midnight", "MIDNIGHT", "#080A16", "#9B7BFF", "#121A30"),
+            ("midnight", "MIDNIGHT", "#101426", "#20C997", "#171D32"),
             ("omega", "OMEGA", "#000000", "#FFFFFF", "#080808"),
             ("arctic", "ARCTIC", "#07121B", "#67D9FF", "#102331"),
             ("rose", "ROSE", "#160812", "#FF75B7", "#28101F"),
@@ -1614,8 +1614,8 @@ catch {
             self.sc = 1.0
         px = self._px
         root.title(APP_NAME)
-        root.geometry("%dx%d" % (px(1440), px(900)))
-        root.minsize(px(1120), px(700))
+        root.geometry("%dx%d" % (px(1500), px(920)))
+        root.minsize(px(1000), px(640))
         root.configure(bg=BG)
 
         fam = self._font_family
@@ -1645,13 +1645,13 @@ catch {
         side.configure(highlightthickness=1, highlightbackground="#20344F")
         brand = tk.Frame(side, bg=SIDE)
         brand.pack(fill="x", padx=18, pady=(25, 25))
-        tk.Label(brand, text="✦", bg=SIDE, fg=ACCENT,
+        tk.Label(brand, text="◈", bg=SIDE, fg=ACCENT,
                  font=(fam, fs + 17, "bold")).pack(side="left", padx=(0, 10))
         brand_text = tk.Frame(brand, bg=SIDE)
         brand_text.pack(side="left")
         tk.Label(brand_text, text="tune25", bg=SIDE, fg=FG,
                  font=(fam, fs + 18, "bold")).pack(anchor="w")
-        tk.Label(brand_text, text="LISTEN BEYOND", bg=SIDE, fg=ACCENT,
+        tk.Label(brand_text, text="SOUND / IN MOTION", bg=SIDE, fg=ACCENT,
                  font=(fam, max(7, fs - 2), "bold")).pack(anchor="w", pady=(1, 0))
         self._button(side, "+  Add folder", self.add_folder, SIDE, anchor="w"
                      ).pack(fill="x", padx=10, pady=3)
@@ -1687,7 +1687,7 @@ catch {
         main.grid_rowconfigure(1, weight=1)
         main.grid_columnconfigure(0, weight=1)
 
-        head = tk.Frame(main, bg=BG, height=166)
+        head = tk.Frame(main, bg=BG, height=142)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=20, pady=(14, 12))
         head.grid_propagate(False)
         self.wallpaper_banner = tk.Canvas(head, bg=BG, highlightthickness=0, bd=0)
@@ -1724,7 +1724,7 @@ catch {
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, borderwidth=0, rowheight=px(78), font=self.f_norm, relief="flat",
+                     foreground=FG, borderwidth=0, rowheight=px(72), font=self.f_norm, relief="flat",
                      padding=(10, 9))
         st.map("Treeview", background=[("selected", SEL)],
                foreground=[("selected", FG)])
@@ -1789,7 +1789,7 @@ catch {
         lyric_head.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 7))
         tk.Label(lyric_head, text="NOW PLAYING  /  LYRICS", bg=BG, fg=ACCENT,
                  font=self.f_bold).pack(side="left")
-        self._lyrics_font_size = 11
+        self._lyrics_font_size = 13
         size_controls = tk.Frame(lyric_head, bg=BG)
         size_controls.pack(side="right", padx=(8, 10))
         for label, delta in (("A−", -1), ("A+", 1)):
@@ -1855,9 +1855,9 @@ catch {
         self.lyrics_text.configure(yscrollcommand=lyric_scroll.set)
         lyric_scroll.pack(side="right", fill="y")
         self.lyrics_text.pack(side="left", fill="both", expand=True)
-        self.lyrics_text.tag_configure("current", foreground=ACCENT, background="#352044")
-        self.lyrics_text.tag_configure("normal", foreground=FG, justify="center")
-        self.lyrics_text.tag_configure("muted", foreground=MUTED, justify="center")
+        self.lyrics_text.tag_configure("current", foreground="#FFFFFF", background="#164B49", font=(self.f_norm.actual("family"), self._lyrics_font_size, "bold"), spacing1=7, spacing3=9)
+        self.lyrics_text.tag_configure("normal", foreground=FG, justify="center", spacing1=6, spacing3=8)
+        self.lyrics_text.tag_configure("muted", foreground=MUTED, justify="center", spacing1=6, spacing3=8)
         self.lyrics_sash.grid_remove()
         self.lyrics_panel.grid_remove()
         self._lyrics_path = None
@@ -1869,7 +1869,7 @@ catch {
         self._lyrics_normal_geometry = None
 
         # bottom player bar
-        bar = tk.Frame(root, bg=BAR, height=px(132), highlightthickness=1, highlightbackground="#24445A")
+        bar = tk.Frame(root, bg=BAR, height=px(118), highlightthickness=1, highlightbackground="#263A50")
         self.player_bar = bar
         bar.grid(row=1, column=0, columnspan=3, sticky="ew")
         bar.grid_propagate(False)
