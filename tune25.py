@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.13"
+APP_VERSION = "1.3.14"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1639,6 +1639,7 @@ catch {
         root.bind("<Configure>", self._schedule_wallpaper_resize, add="+")
         # sidebar
         side = tk.Frame(root, bg=SIDE, width=px(244))
+        self.sidebar_frame = side
         side.grid(row=0, column=0, sticky="ns")
         side.pack_propagate(False)
         side.configure(highlightthickness=1, highlightbackground="#20344F")
@@ -1681,6 +1682,7 @@ catch {
 
         # main area
         main = tk.Frame(root, bg=BG)
+        self.main_frame = main
         main.grid(row=0, column=1, sticky="nsew")
         main.grid_rowconfigure(1, weight=1)
         main.grid_columnconfigure(0, weight=1)
@@ -1797,6 +1799,16 @@ catch {
             control.bind("<Button-1>", lambda e, d=delta: self._change_lyrics_size(d))
             control.bind("<Enter>", lambda e, w=control: w.configure(fg=ACCENT))
             control.bind("<Leave>", lambda e, w=control: w.configure(fg=MUTED))
+        self.lyrics_compact_button = tk.Label(
+            lyric_head, text="⤢", bg=BG, fg=MUTED,
+            font=self.f_bold, cursor="hand2", padx=7)
+        self.lyrics_compact_button.pack(side="right")
+        self.lyrics_compact_button.bind(
+            "<Button-1>", lambda e: self.toggle_lyrics_compact())
+        self.lyrics_compact_button.bind(
+            "<Enter>", lambda e: self.lyrics_compact_button.configure(fg=ACCENT))
+        self.lyrics_compact_button.bind(
+            "<Leave>", lambda e: self.lyrics_compact_button.configure(fg=MUTED))
         close_lyrics = tk.Label(lyric_head, text="×", bg=BG, fg=MUTED,
                                 font=self.f_title, cursor="hand2")
         close_lyrics.pack(side="right")
@@ -1853,9 +1865,12 @@ catch {
         self._lyrics_job = None
         self._lyrics_last = -1
         self._lyrics_request = 0
+        self._lyrics_compact = False
+        self._lyrics_normal_geometry = None
 
         # bottom player bar
         bar = tk.Frame(root, bg=BAR, height=px(132), highlightthickness=1, highlightbackground="#24445A")
+        self.player_bar = bar
         bar.grid(row=1, column=0, columnspan=3, sticky="ew")
         bar.grid_propagate(False)
         bar.grid_columnconfigure(1, weight=1)
@@ -2812,7 +2827,55 @@ catch {
             except Exception:
                 pass
 
+    def toggle_lyrics_compact(self):
+        """Toggle a small, lyrics-only window without interrupting playback."""
+        if not getattr(self, "_lyrics_compact", False):
+            if not self.lyrics_panel.winfo_ismapped():
+                self.open_lyrics()
+                if not self.lyrics_panel.winfo_ismapped():
+                    return
+            self._lyrics_normal_geometry = self.root.geometry()
+            self._lyrics_compact = True
+            for widget in (self.sidebar_frame, self.main_frame, self.player_bar,
+                           self.lyrics_sash):
+                widget.grid_remove()
+            for column in range(4):
+                self.root.grid_columnconfigure(column, weight=0, minsize=0)
+            self.root.grid_columnconfigure(0, weight=1)
+            self.root.grid_rowconfigure(0, weight=1)
+            self.root.grid_rowconfigure(1, weight=0, minsize=0)
+            self.lyrics_panel.configure(width=self._px(460))
+            self.lyrics_panel.grid(row=0, column=0, columnspan=4, sticky="nsew")
+            self.lyrics_panel.tkraise()
+            self.root.minsize(self._px(300), self._px(320))
+            self.root.geometry("%dx%d" % (self._px(460), self._px(680)))
+            self.lyrics_compact_button.configure(text="⤢")
+            self.root.update_idletasks()
+        else:
+            self._lyrics_compact = False
+            self.lyrics_panel.grid_remove()
+            self.sidebar_frame.grid(row=0, column=0, sticky="ns")
+            self.main_frame.grid(row=0, column=1, sticky="nsew")
+            self.player_bar.grid(row=1, column=0, columnspan=3, sticky="ew")
+            self.root.grid_columnconfigure(0, weight=0)
+            self.root.grid_columnconfigure(1, weight=1)
+            self.root.grid_columnconfigure(2, weight=0)
+            self.root.grid_columnconfigure(3, weight=0)
+            self.root.grid_rowconfigure(0, weight=1)
+            self.root.grid_rowconfigure(1, weight=0)
+            self.root.minsize(self._px(1120), self._px(700))
+            if self._lyrics_normal_geometry:
+                self.root.geometry(self._lyrics_normal_geometry)
+            self.lyrics_sash.grid(row=0, column=2, sticky="ns")
+            self.lyrics_panel.configure(width=self._lyrics_panel_width)
+            self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
+            self.lyrics_panel.tkraise()
+            self.lyrics_compact_button.configure(text="⤢")
+            self.root.update_idletasks()
+
     def close_lyrics(self):
+        if getattr(self, "_lyrics_compact", False):
+            self.toggle_lyrics_compact()
         self._lyrics_request += 1
         if self._lyrics_job:
             try:
