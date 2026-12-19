@@ -2870,7 +2870,7 @@ catch {
             self.lyrics_panel.configure(width=self._lyrics_panel_width)
             self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
             self.lyrics_panel.tkraise()
-            self.lyrics_compact_button.configure(text="⤢")
+            self.lyrics_compact_button.configure(text="MINI")
             self.root.update_idletasks()
 
     def close_lyrics(self):
