@@ -2316,6 +2316,19 @@ catch {
                  wraplength=self._px(380), justify="left").pack(anchor="w", padx=pad)
         tk.Label(win, text=next_text, bg=PANEL, fg=ACCENT, font=self.f_norm,
                  wraplength=self._px(380), justify="left").pack(anchor="w", padx=pad, pady=(10, 8))
+        if streams is not None:
+            target = {"COMMON": 10000, "COOL": 100000, "RARE": 1000000,
+                      "EPIC": 10000000, "LEGENDARY": 10000000}.get(rarity, 10000000)
+            progress = min(1.0, streams / float(target))
+            tk.Label(win, text="RARITY PROGRESS  ·  %d%%" % round(progress * 100),
+                     bg=PANEL, fg=MUTED, font=self.f_small).pack(
+                         anchor="w", padx=pad, pady=(5, 3))
+            bar = tk.Canvas(win, height=self._px(9), bg=FIELD, bd=0,
+                            highlightthickness=0, width=self._px(380))
+            bar.pack(anchor="w", padx=pad)
+            bar.update_idletasks()
+            bar.create_rectangle(0, 0, max(1, int(self._px(380) * progress)),
+                                 self._px(9), fill=color, width=0)
         updated = (time.strftime("%Y-%m-%d %H:%M", time.localtime(self._kworb_updated_at))
                    if self._kworb_updated_at else "Not yet refreshed this session")
         tk.Label(win, text="Dataset last refreshed: " + updated,
