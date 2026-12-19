@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.19"
+APP_VERSION = "1.3.20"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -1095,8 +1095,13 @@ catch {
         global BG, PANEL, SIDE, BAR, FIELD, SEL, HOVER, NAV_SEL, FG, MUTED, ACCENT
         cfg = self.core.settings
         # Theme palettes. Omega is deliberately true black with a monochrome finish.
-        theme = str(cfg.get("theme", "midnight")).strip().lower()
+        theme = str(cfg.get("theme", "aonsoku")).strip().lower()
+        # Move the previous pink/purple and default palettes to the new cinematic look.
+        if theme in ("rose", "midnight"):
+            theme = "aonsoku"
+            cfg["theme"] = theme
         palettes = {
+            "aonsoku": ("#11182A", "#18243A", "#0B1324", "#0A1020", "#202E47", "#29445C", "#23374E", "#194A4B", "#F4F7FC", "#A8B6CA", "#19C99A"),
             "midnight": ("#101426", "#171D32", "#11172A", "#0D1222", "#202B45", "#2B3C59", "#24364D", "#1D3D4B", "#F4F7FC", "#A5B1C7", None),
             "omega": ("#000000", "#080808", "#030303", "#000000", "#111111", "#242424", "#171717", "#1B1B1B", "#FFFFFF", "#929292", "#FFFFFF"),
             "arctic": ("#07121B", "#102331", "#091A27", "#07131E", "#19384A", "#28566B", "#20485B", "#1D4054", "#F0FAFF", "#9CBAC8", "#67D9FF"),
@@ -1405,6 +1410,7 @@ catch {
         theme_grid = tk.Frame(theme_box, bg=PANEL)
         theme_grid.pack(fill="x")
         theme_names = [
+            ("aonsoku", "AON / CINEMATIC", "#11182A", "#19C99A", "#18243A"),
             ("midnight", "MIDNIGHT", "#101426", "#20C997", "#171D32"),
             ("omega", "OMEGA", "#000000", "#FFFFFF", "#080808"),
             ("arctic", "ARCTIC", "#07121B", "#67D9FF", "#102331"),
@@ -1805,7 +1811,7 @@ catch {
         self.lyrics_panel.grid_rowconfigure(5, weight=1)
         lyric_head = tk.Frame(self.lyrics_panel, bg=BG)
         lyric_head.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 7))
-        tk.Label(lyric_head, text="NOW PLAYING  /  LYRICS", bg=BG, fg=ACCENT,
+        tk.Label(lyric_head, text="TUNE25  /  LIVE LYRICS", bg=BG, fg=ACCENT,
                  font=self.f_bold).pack(side="left")
         self._lyrics_font_size = 13
         size_controls = tk.Frame(lyric_head, bg=BG)
@@ -2862,16 +2868,26 @@ catch {
             self.root.grid_columnconfigure(0, weight=1)
             self.root.grid_rowconfigure(0, weight=1)
             self.root.grid_rowconfigure(1, weight=0, minsize=0)
-            self.lyrics_panel.configure(width=self._px(460))
+            self.lyrics_panel.configure(width=self._px(1100))
+            # Focus view keeps the transport visible, like a dedicated full-screen player.
+            for widget in (self.lyrics_cover, self.lyrics_song, self.lyrics_artist,
+                           self.lyrics_next_card):
+                widget.grid_remove()
+            self.player_bar.grid(row=1, column=0, columnspan=4, sticky="ew")
+            self.root.grid_rowconfigure(1, weight=0, minsize=self._px(118))
             self.lyrics_panel.grid(row=0, column=0, columnspan=4, sticky="nsew")
             self.lyrics_panel.tkraise()
-            self.root.minsize(self._px(300), self._px(320))
-            self.root.geometry("%dx%d" % (self._px(460), self._px(680)))
-            self.lyrics_compact_button.configure(text="FULL")
+            self.root.minsize(self._px(720), self._px(540))
+            self.root.geometry("%dx%d" % (self._px(1120), self._px(780)))
+            self.lyrics_compact_button.configure(text="EXIT FOCUS")
             self.root.update_idletasks()
         else:
             self._lyrics_compact = False
             self.lyrics_panel.grid_remove()
+            self.lyrics_cover.grid(row=1, column=0, padx=12, pady=(2, 8))
+            self.lyrics_song.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 1))
+            self.lyrics_artist.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
+            self.lyrics_next_card.grid(row=4, column=0, sticky="ew", padx=12, pady=(0, 8))
             self.sidebar_frame.grid(row=0, column=0, sticky="ns")
             self.main_frame.grid(row=0, column=1, sticky="nsew")
             self.player_bar.grid(row=1, column=0, columnspan=3, sticky="ew")
@@ -2881,14 +2897,14 @@ catch {
             self.root.grid_columnconfigure(3, weight=0)
             self.root.grid_rowconfigure(0, weight=1)
             self.root.grid_rowconfigure(1, weight=0)
-            self.root.minsize(self._px(1120), self._px(700))
+            self.root.minsize(self._px(1000), self._px(640))
             if self._lyrics_normal_geometry:
                 self.root.geometry(self._lyrics_normal_geometry)
             self.lyrics_sash.grid(row=0, column=2, sticky="ns")
             self.lyrics_panel.configure(width=self._lyrics_panel_width)
             self.lyrics_panel.grid(row=0, column=3, sticky="nsew")
             self.lyrics_panel.tkraise()
-            self.lyrics_compact_button.configure(text="MINI")
+            self.lyrics_compact_button.configure(text="FOCUS")
             self.root.update_idletasks()
 
     def close_lyrics(self):
