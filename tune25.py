@@ -2070,6 +2070,9 @@ catch {
             tags.append("heart_liked")
         elif iid == self._hover:
             tags.append("heart_hover")
+        if 0 <= i < len(self.view_paths):
+            meta = self.core.info(self.view_paths[i])
+            tags.append("rarity_" + self._song_rarity(self._song_stream_count(meta)).lower())
         return tuple(tags)
 
     def _mark_playing(self):
@@ -2230,6 +2233,10 @@ catch {
             try:
                 if self.root.winfo_exists():
                     self.root.after(1000, self._poll_kworb)
+                    if (not self._kworb_refreshing and
+                            (not self._kworb_updated_at or
+                             time.time() - self._kworb_updated_at > 6 * 60 * 60)):
+                        self._start_kworb_sync()
             except Exception:
                 pass
 
