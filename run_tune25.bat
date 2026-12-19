@@ -3,10 +3,14 @@ setlocal
 cd /d "%~dp0"
 title tune25
 
-rem Bootstrap the matching GitHub release before launching. If offline, keep using the local copy.
 echo Checking tune25 release...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $ProgressPreference='SilentlyContinue'; $q=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); $base='https://raw.githubusercontent.com/hi1245785/tune25/0a845e8f73f697cabeeb31da2dafa3fabefbbbb8/'; $v=(Invoke-WebRequest -UseBasicParsing -Uri ($base+'VERSION?t='+$q) -Headers @{'Cache-Control'='no-cache'} -TimeoutSec 15).Content.Trim(); if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }; $tmp=Join-Path $env:TEMP 'tune25_bootstrap.py'; Invoke-WebRequest -UseBasicParsing -Uri ($base+'tune25.py?t='+$q) -Headers @{'Cache-Control'='no-cache'} -OutFile $tmp -TimeoutSec 30; $downloadedText=[IO.File]::ReadAllText($tmp); if (-not $downloadedText.Contains('APP_VERSION = '+[char]34+$v+[char]34)) { throw 'Downloaded source version marker does not match VERSION' }; $marker='APP_VERSION = '+[char]34+$v+[char]34; $local=Join-Path (Get-Location) 'tune25.py'; if (-not (Test-Path $local) -or -not (Select-String -Path $local -SimpleMatch -Pattern $marker -Quiet)) { if (Test-Path $local) { Copy-Item -Force $local (Join-Path (Get-Location) 'tune25_previous.py') }; Move-Item -Force $tmp $local; Write-Host ('Updated tune25 source to '+$v) } else { Remove-Item -Force $tmp }; } catch { Write-Host ('Online update check skipped: '+$_.Exception.Message) }"
-if errorlevel 1 echo Online update check skipped; continuing with the local app.
+set "BOOTSTRAP=%TEMP%\tune25_bootstrap.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $u='https://raw.githubusercontent.com/hi1245785/tune25/main/tune25_bootstrap.ps1?cache='+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile '%BOOTSTRAP%' -TimeoutSec 30"
+if errorlevel 1 (
+    echo Online update check skipped; continuing with the local app.
+) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%BOOTSTRAP%"
+)
 
 where py >nul 2>nul
 if %errorlevel%==0 (
