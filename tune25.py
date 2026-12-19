@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.20"
+APP_VERSION = "1.3.21"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
@@ -867,6 +867,7 @@ class App:
         self._dl_busy = False
         self._kworb_streams = {}
         self._kworb_loaded = False
+        self._kworb_updated_at = 0
         self._kworb_refreshing = False
         self._kworb_q = queue.Queue()
 
@@ -1758,15 +1759,17 @@ catch {
         st.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
                      borderwidth=0, arrowcolor=MUTED)
 
-        self.tree = ttk.Treeview(main, columns=("n", "title", "artist", "time", "heart"),
+        self.tree = ttk.Treeview(main, columns=("n", "title", "rarity", "artist", "streams", "time", "heart"),
                                  show="tree headings", selectmode="extended")
         self.tree.heading("#0", text="ART / RANK", anchor="w")
         self.tree.column("#0", width=px(82), minwidth=px(82), stretch=False, anchor="center")
         for col, text, width, anchor, stretch in (
-            ("n", "#", 44, "e", False),
-            ("title", "Title", 340, "w", True),
-            ("artist", "Artist", 200, "w", True),
-            ("time", "Time", 70, "e", False),
+            ("n", "#", 42, "e", False),
+            ("title", "Title", 270, "w", True),
+            ("rarity", "#1 RARITY", 132, "center", False),
+            ("artist", "Artist", 190, "w", True),
+            ("streams", "SPOTIFY STREAMS", 118, "e", False),
+            ("time", "Time", 66, "e", False),
             ("heart", "", 34, "center", False),
         ):
             self.tree.heading(col, text=text, anchor=anchor)
@@ -1775,6 +1778,12 @@ catch {
         self.tree.tag_configure("playing", foreground=ACCENT, background="#17233D")
         self.tree.tag_configure("heart_hover", foreground="#EED7F4")
         self.tree.tag_configure("heart_liked", foreground="#FF6B9D")
+        self.tree.tag_configure("rarity_legendary", foreground="#FFC857")
+        self.tree.tag_configure("rarity_epic", foreground="#B18CFF")
+        self.tree.tag_configure("rarity_rare", foreground="#FF78B7")
+        self.tree.tag_configure("rarity_cool", foreground="#45B8FF")
+        self.tree.tag_configure("rarity_common", foreground="#35D39A")
+        self.tree.tag_configure("rarity_unranked", foreground=MUTED)
         sb = ttk.Scrollbar(main, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=1, column=0, sticky="nsew", padx=(22, 0), pady=(0, 14))
@@ -2028,21 +2037,19 @@ catch {
             heart = "♥" if liked else ("♡" if str(i) == self._hover else "")
             title_text = m["title"]
             streams = self._song_stream_count(m)
-            # Clean album artwork; show the #1 marker beside the song title instead.
             rarity = self._song_rarity(streams)
-            rarity_label = {"LEGENDARY": "LEGENDARY", "EPIC": "EPIC",
-                            "RARE": "RARE", "COOL": "COOL",
-                            "COMMON": "COMMON"}.get(rarity, "")
-            # Use plain text rather than emoji: Windows Treeview fonts can omit
-            # emoji glyphs, making the whole #1 marker appear to be missing.
-            badge = ("   [#1  " + rarity_label + "]") if streams is not None else ""
+            rarity_text = ("#1  " + rarity) if streams is not None else "NOT INDEXED"
+            stream_text = format(streams, ",") if streams is not None else "—"
             cover = self._cover_photo(p, self._px(54))
             if cover is None:
                 cover = self._generated_cover(title_text, self._px(54))
-            display_title = title_text + badge
+            row_tags = ["rarity_" + rarity.lower()]
+            if p == cur:
+                row_tags.append("playing")
             self.tree.insert("", "end", iid=str(i), image=cover,
-                             values=(i + 1, display_title, m["artist"], t, heart),
-                             tags=("playing",) if p == cur else ())
+                             values=(i + 1, title_text, rarity_text, m["artist"],
+                                     stream_text, t, heart),
+                             tags=tuple(row_tags))
             if not hasattr(self, "_library_cover_refs"):
                 self._library_cover_refs = {}
             self._library_cover_refs[str(i)] = cover
@@ -2081,13 +2088,13 @@ catch {
                     p = self.view_paths[i]
                     liked = p in self.core.playlists.get(self.liked_playlist, [])
                     vals = list(self.tree.item(x, "values"))
-                    vals[4] = "♥" if liked else ("♡" if x == iid else "")
-                    self.tree.item(x, values=vals, tags=self._tags_for(x))
+                    vals[6] = "♥" if liked else ("♡" if x == iid else "")
+                    self.tree.item(x, values=vals, tags=self._tags_for(x) + self._rarity_tag_for(x))
 
     def _on_tree_click(self, event):
         row = self.tree.identify_row(event.y)
         col = self.tree.identify_column(event.x)
-        if row and col == "#5":
+        if row and col == "#7":
             idx = int(row)
             if 0 <= idx < len(self.view_paths):
                 self._toggle_like(self.view_paths[idx])
@@ -2152,6 +2159,7 @@ catch {
                     for k, v in payload.get("tracks", {}).items()
                     if "|" in k and str(v).isdigit()
                 }
+                self._kworb_updated_at = int(payload.get("updated", 0) or 0)
                 self._kworb_loaded = bool(self._kworb_streams)
                 if self._kworb_loaded:
                     self._refresh_list()
@@ -2200,6 +2208,7 @@ catch {
                 if status == "ok":
                     self._kworb_streams = payload
                     self._kworb_loaded = True
+                    self._kworb_updated_at = int(time.time())
                     try:
                         cache_path = os.path.join(os.path.dirname(DATA_FILE), "kworb_streams.json")
                         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
@@ -2244,6 +2253,69 @@ catch {
 
     def _has_number_one_badge(self, meta):
         return self._song_stream_count(meta) is not None
+
+    def _rarity_tag_for(self, iid):
+        try:
+            index = int(iid)
+            if not (0 <= index < len(self.view_paths)):
+                return ("rarity_unranked",)
+            meta = self.core.info(self.view_paths[index])
+            return ("rarity_" + self._song_rarity(self._song_stream_count(meta)).lower(),)
+        except Exception:
+            return ("rarity_unranked",)
+
+    def _show_song_stats(self, index):
+        if not (0 <= index < len(self.view_paths)):
+            return
+        meta = self.core.info(self.view_paths[index])
+        streams = self._song_stream_count(meta)
+        rarity = self._song_rarity(streams)
+        win = self.tk.Toplevel(self.root)
+        win.title("tune25 · song stats")
+        win.configure(bg=PANEL)
+        win.resizable(False, False)
+        win.transient(self.root)
+        pad = self._px(22)
+        win.geometry("%dx%d" % (self._px(430), self._px(330)))
+        tk = self.tk
+        tk.Label(win, text="TRACK ACHIEVEMENT", bg=PANEL, fg=ACCENT,
+                 font=self.f_small).pack(anchor="w", padx=pad, pady=(pad, 5))
+        tk.Label(win, text=shorten(meta.get("title", "Unknown track"), 42),
+                 bg=PANEL, fg=FG, font=self.f_title, wraplength=self._px(380),
+                 justify="left").pack(anchor="w", padx=pad)
+        tk.Label(win, text=shorten(meta.get("artist", "Unknown artist"), 55),
+                 bg=PANEL, fg=MUTED, font=self.f_norm).pack(anchor="w", padx=pad, pady=(3, 14))
+        if streams is None:
+            headline = "NOT INDEXED"
+            detail = "This track was not found in the available public Spotify stream dataset. tune25 will not invent a count."
+            next_text = "Try refreshing the stream data later."
+        else:
+            headline = "#1  " + rarity
+            detail = format(streams, ",") + " lifetime streams in the available dataset."
+            thresholds = {"COMMON": (10000, "Cool"), "COOL": (100000, "Rare"),
+                          "RARE": (1000000, "Epic"), "EPIC": (10000000, "Legendary")}
+            if rarity in thresholds:
+                target, next_name = thresholds[rarity]
+                next_text = format(max(0, target - streams), ",") + " streams to " + next_name + "."
+            else:
+                next_text = "Legendary achieved · 10,000,000+ streams."
+        colors = {"LEGENDARY": "#FFC857", "EPIC": "#B18CFF", "RARE": "#FF78B7",
+                  "COOL": "#45B8FF", "COMMON": "#35D39A"}
+        color = colors.get(rarity, FIELD)
+        tk.Label(win, text=headline, bg=color, fg="#101426" if streams is not None else FG,
+                 font=("Segoe UI", 11, "bold"), padx=12, pady=8).pack(
+                     anchor="w", padx=pad, pady=(0, 12))
+        tk.Label(win, text=detail, bg=PANEL, fg=FG, font=self.f_norm,
+                 wraplength=self._px(380), justify="left").pack(anchor="w", padx=pad)
+        tk.Label(win, text=next_text, bg=PANEL, fg=ACCENT, font=self.f_norm,
+                 wraplength=self._px(380), justify="left").pack(anchor="w", padx=pad, pady=(10, 8))
+        updated = (time.strftime("%Y-%m-%d %H:%M", time.localtime(self._kworb_updated_at))
+                   if self._kworb_updated_at else "Not yet refreshed this session")
+        tk.Label(win, text="Dataset last refreshed: " + updated,
+                 bg=PANEL, fg=MUTED, font=self.f_small).pack(anchor="w", padx=pad, pady=(4, 0))
+        tk.Button(win, text="CLOSE", command=win.destroy, bg=FIELD, fg=FG,
+                  activebackground=SEL, relief="flat", bd=0, padx=18, pady=8,
+                  cursor="hand2", font=self.f_bold).pack(anchor="e", padx=pad, pady=pad)
 
     def _cover_photo(self, path, size):
         if not path or not os.path.isfile(path):
@@ -2409,6 +2481,7 @@ catch {
                      activeforeground=FG, borderwidth=0)
         m = tk.Menu(self.root, **style)
         m.add_command(label="Play", command=lambda: self._play_from_view(int(row)))
+        m.add_command(label="Song stats / #1 rarity", command=lambda: self._show_song_stats(int(row)))
         names = list(self.core.playlists)
         if names:
             sub = tk.Menu(m, **style)
