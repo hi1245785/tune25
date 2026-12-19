@@ -1800,7 +1800,7 @@ catch {
             control.bind("<Enter>", lambda e, w=control: w.configure(fg=ACCENT))
             control.bind("<Leave>", lambda e, w=control: w.configure(fg=MUTED))
         self.lyrics_compact_button = tk.Label(
-            lyric_head, text="⤢", bg=BG, fg=MUTED,
+            lyric_head, text="MINI", bg=BG, fg=MUTED,
             font=self.f_bold, cursor="hand2", padx=7)
         self.lyrics_compact_button.pack(side="right")
         self.lyrics_compact_button.bind(
@@ -2849,7 +2849,7 @@ catch {
             self.lyrics_panel.tkraise()
             self.root.minsize(self._px(300), self._px(320))
             self.root.geometry("%dx%d" % (self._px(460), self._px(680)))
-            self.lyrics_compact_button.configure(text="⤢")
+            self.lyrics_compact_button.configure(text="FULL")
             self.root.update_idletasks()
         else:
             self._lyrics_compact = False
