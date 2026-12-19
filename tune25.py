@@ -39,7 +39,7 @@ import html
 import unicodedata
 
 APP_NAME = "tune25"
-APP_VERSION = "1.3.18"
+APP_VERSION = "1.3.19"
 UPDATE_VERSION_URL = "https://raw.githubusercontent.com/hi1245785/tune25/main/VERSION"
 UPDATE_RAW = "https://raw.githubusercontent.com/hi1245785/tune25/main/tune25.py"
 UPDATE_LAUNCHER = "https://raw.githubusercontent.com/hi1245785/tune25/main/run_tune25.bat"
